@@ -103,6 +103,22 @@ const KNOWN_SUBSECTIONS = new Set([
   "case de pedestales de bateria",
 ]);
 
+// Títulos de grupo dentro de una sección (ej. "CABLES PARA PANTALLA").
+// Van en mayúsculas y no llevan números.
+function isTitleName(value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text || /\d/.test(text)) return false;
+  const letters = text.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, "");
+  if (letters.length < 4) return false;
+  return letters === letters.toUpperCase();
+}
+
+function rowQuantity(value: unknown): number {
+  if (typeof value === "number") return value;
+  const parsed = Number(String(value ?? "").replace(/[^\d.,]/g, "").replace(/,/g, ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function parseGuests(value: string): number | null {
   const m = String(value || "").replace(/,/g, "").match(/\d+/);
   return m ? parseInt(m[0], 10) : null;
@@ -227,6 +243,21 @@ export function parseWorkbookEvents(
           continue;
         }
       }
+
+      // Algunas hojas repiten la cantidad del primer ítem en el título del
+      // grupo (ej. "CABLES PARA PANTALLA" con 26 en ISA HERRERA). Si el título
+      // va en mayúsculas y su cantidad coincide con la fila siguiente, es un
+      // subtítulo, no un equipo que se deba contar.
+      if (nb && rawQty > 0 && isTitleName(nb)) {
+        const nextRow = rows[rowIndex + 1] || [];
+        const nextQty = rowQuantity(nextRow[0]);
+        if (String(nextRow[1] ?? "").trim() && rawQty === nextQty) {
+          if (section) subsection = nb;
+          else section = nb;
+          continue;
+        }
+      }
+
       if (!a && nb) {
         // Título de servicio (COCTEL, RECEPCION, EXTRAS) o subtítulo
         // (Consola, Audio, MONITOREO INTERNO, MICROFONIA, ILUMINACION...).
@@ -234,7 +265,7 @@ export function parseWorkbookEvents(
           service = nb;
           section = "";
           subsection = "";
-        } else if (section && KNOWN_SUBSECTIONS.has(norm(nb))) {
+        } else if (section && (isTitleName(nb) || KNOWN_SUBSECTIONS.has(norm(nb)))) {
           subsection = nb;
         } else {
           section = nb;
