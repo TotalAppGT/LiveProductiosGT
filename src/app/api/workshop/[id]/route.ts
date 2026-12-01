@@ -17,7 +17,21 @@ export async function PUT(
 
     const { id } = await params;
     const body = await request.json();
-    const { status, diagnostic, assignedToId, notes, receivedById, receptionPhotos, deliveryPhotos, toWarehouse } = body;
+    const {
+      status,
+      diagnostic,
+      assignedToId,
+      notes,
+      receivedById,
+      receptionPhotos,
+      deliveryPhotos,
+      toWarehouse,
+      needsPart,
+      partName,
+      partStatus,
+      partNotes,
+      returnQty,
+    } = body;
 
     const current = await prisma.workshopItem.findUnique({ where: { id } });
     if (!current) return NextResponse.json({ success: false, error: "Registro no encontrado" }, { status: 404 });
@@ -27,6 +41,13 @@ export async function PUT(
     if (assignedToId !== undefined) data.assignedToId = assignedToId || null;
     if (notes !== undefined) data.notes = notes;
     if (Array.isArray(deliveryPhotos)) data.deliveryPhotos = deliveryPhotos;
+    if (needsPart !== undefined) data.needsPart = !!needsPart;
+    if (partName !== undefined) data.partName = partName || null;
+    if (partStatus !== undefined) {
+      data.partStatus = ["NO_REQUIERE", "PENDIENTE", "COMPRADO"].includes(partStatus) ? partStatus : "PENDIENTE";
+    }
+    if (partNotes !== undefined) data.partNotes = partNotes || null;
+    let statusLogged = false;
 
     // REPARADO → solicitud de REINTEGRO (admin elige/confirma bodega). NO vuelve aún.
     if (status === "REPARADO") {
@@ -118,19 +139,98 @@ export async function PUT(
       return NextResponse.json({ success: true, data: updated, message: "Solicitud de descarte enviada a aprobación." });
     }
 
-    // Devuelto a bodega (compatibilidad / cierre directo).
+    // Devolución a bodega: mueve a disponible SOLO las unidades que están en
+    // taller, para no duplicar inventario si la hoja ya venía actualizada.
     if (status === "DEVUELTO_A_BODEGA") {
-      data.status = "DEVUELTO_A_BODEGA";
-      data.completedAt = new Date();
+      const alreadyReturned = current.returnedQty || 0;
+      const remaining = Math.max(0, current.quantity - alreadyReturned);
+      if (remaining <= 0) {
+        return NextResponse.json({ success: false, error: "Este registro ya fue devuelto por completo" }, { status: 400 });
+      }
+
+      const requested = Number(returnQty);
+      const qty = Math.min(
+        remaining,
+        Math.max(1, Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : remaining)
+      );
+      const destino = toWarehouse || DEFAULT_WAREHOUSE;
+      const newReturned = alreadyReturned + qty;
+      const full = newReturned >= current.quantity;
+
+      if (Array.isArray(receptionPhotos)) data.receptionPhotos = receptionPhotos;
+      data.returnedQty = newReturned;
       data.receptionAt = new Date();
       data.receivedById = receivedById || auth.payload.userId;
-      if (Array.isArray(receptionPhotos)) data.receptionPhotos = receptionPhotos;
+      data.status = full ? "DEVUELTO_A_BODEGA" : current.status;
+      if (full) data.completedAt = new Date();
+
       if (current.inventoryItemId) {
-        await prisma.inventoryItem.update({
-          where: { id: current.inventoryItemId },
-          data: { status: "DISPONIBLE", location: "Bodega Cristo Rey" },
-        }).catch(() => {});
+        const inv = await prisma.inventoryItem.findUnique({ where: { id: current.inventoryItemId } });
+        if (inv) {
+          // Lo que realmente sigue en taller es repairQty. Si la hoja ya lo
+          // pasó a disponible, move = 0 y solo se cierra el ticket.
+          const move = Math.min(qty, inv.repairQty);
+          await prisma.inventoryItem.update({
+            where: { id: inv.id },
+            data: {
+              quantity: inv.quantity + move,
+              repairQty: inv.repairQty - move,
+              status: "DISPONIBLE",
+              location: destino,
+              warehouse: destino,
+            },
+          });
+          await prisma.inventoryMovement
+            .create({
+              data: {
+                inventoryItemId: inv.id,
+                itemName: inv.name,
+                type: "ENTRADA",
+                fromWarehouse: "Taller",
+                toWarehouse: destino,
+                quantity: move,
+                note: [
+                  `Devolución de taller: ${qty} u (${full ? "íntegra" : "parcial"})`,
+                  diagnostic || current.diagnostic ? `Diagnóstico: ${diagnostic || current.diagnostic}` : "",
+                  partName || current.partName ? `Repuesto: ${partName || current.partName}` : "",
+                  notes || "",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                userId: auth.payload.userId,
+              },
+            })
+            .catch(() => {});
+        }
       }
+
+      if (full) {
+        await prisma.approvalRequest
+          .updateMany({
+            where: { workshopItemId: current.id, type: "REINTEGRO", status: "PENDIENTE" },
+            data: {
+              status: "APROBADA",
+              approvedById: auth.payload.userId,
+              resolvedAt: new Date(),
+              notes: `Cerrado por devolución directa a ${destino}`,
+            },
+          })
+          .catch(() => {});
+      }
+
+      await logBitacora({
+        type: "RECIBIDO",
+        itemName: current.itemName,
+        quantity: qty,
+        inventoryItemId: current.inventoryItemId,
+        workshopItemId: current.id,
+        userId: auth.payload.userId,
+        fromWarehouse: "Taller",
+        toWarehouse: destino,
+        notes: `Devolución ${full ? "íntegra" : "parcial"} a bodega (${qty} u)${diagnostic ? ` · ${diagnostic}` : ""}`,
+        toStatus: "DISPONIBLE",
+      });
+      statusLogged = true;
     }
 
     if (status === "EN_REPARACION" || status === "EN_REVISION") {
@@ -146,7 +246,7 @@ export async function PUT(
     if (status !== undefined && data.status === undefined) data.status = status;
     const item = await prisma.workshopItem.update({ where: { id }, data });
 
-    if (status) {
+    if (status && !statusLogged) {
       const labels: Record<string, string> = {
         EN_REVISION: "En revisión",
         EN_REPARACION: "En reparación",

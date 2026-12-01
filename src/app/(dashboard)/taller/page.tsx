@@ -82,6 +82,18 @@ export default function TallerPage() {
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [receiveWarehouse, setReceiveWarehouse] = useState("Bodega Cristo Rey");
 
+  const [editItem, setEditItem] = useState<any>(null);
+  const [diagnosticText, setDiagnosticText] = useState("");
+  const [needsPart, setNeedsPart] = useState(false);
+  const [partName, setPartName] = useState("");
+  const [partStatus, setPartStatus] = useState("NO_REQUIERE");
+  const [partNotes, setPartNotes] = useState("");
+
+  const [returnItem, setReturnItem] = useState<any>(null);
+  const [returnQty, setReturnQty] = useState("1");
+  const [returnWarehouse, setReturnWarehouse] = useState("Bodega Cristo Rey");
+  const [returnNotes, setReturnNotes] = useState("");
+
   const isAdmin = user?.role === "DUENO" || user?.role === "ADMIN" || user?.role === "JEFE";
 
   const fetchData = useCallback(async () => {
@@ -197,6 +209,69 @@ export default function TallerPage() {
     setReceiveWarehouse(item.inventoryItem?.warehouse || "Bodega Cristo Rey");
   }
 
+  function openDiagnostic(item: any) {
+    setEditItem(item);
+    setDiagnosticText(item.diagnostic || "");
+    setNeedsPart(!!item.needsPart);
+    setPartName(item.partName || "");
+    setPartStatus(item.partStatus || (item.needsPart ? "PENDIENTE" : "NO_REQUIERE"));
+    setPartNotes(item.partNotes || "");
+  }
+
+  async function saveDiagnostic() {
+    if (!editItem) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/workshop/${editItem.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          diagnostic: diagnosticText.trim(),
+          needsPart,
+          partName: needsPart ? partName.trim() : "",
+          partStatus: needsPart ? partStatus : "NO_REQUIERE",
+          partNotes: needsPart ? partNotes.trim() : "",
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success("Diagnóstico y repuesto guardados");
+        setEditItem(null);
+        fetchData();
+      } else toast.error(json.error || "Error al guardar");
+    } catch {
+      toast.error("Error al guardar");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openReturn(item: any) {
+    const remaining = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
+    setReturnItem(item);
+    setReturnQty(String(remaining || item.quantity || 1));
+    setReturnWarehouse(item.inventoryItem?.warehouse || "Bodega Cristo Rey");
+    setReturnNotes("");
+  }
+
+  async function confirmReturn() {
+    if (!returnItem) return;
+    setSaving(true);
+    try {
+      const mergedNotes = returnNotes.trim()
+        ? [returnItem.notes, `Devolución: ${returnNotes.trim()}`].filter(Boolean).join(" · ")
+        : returnItem.notes;
+      const ok = await updateStatus(returnItem, "DEVUELTO_A_BODEGA", {
+        returnQty: Number(returnQty) || undefined,
+        toWarehouse: returnWarehouse,
+        notes: mergedNotes,
+      });
+      if (ok) setReturnItem(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function confirmReceive() {
     if (!receiveItem) return;
     setSaving(true);
@@ -241,7 +316,7 @@ export default function TallerPage() {
         Flujo: devolución del cuadro → entrega a taller (bitácora) → reparación → recepción y vuelta al inventario.
       </p>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
         <Card className="p-3">
           <p className="text-xs text-gray-500">En taller</p>
           <p className="text-2xl font-bold">{openItems.length}</p>
@@ -253,6 +328,12 @@ export default function TallerPage() {
         <Card className="p-3">
           <p className="text-xs text-gray-500">En reparación</p>
           <p className="text-2xl font-bold text-orange-600">{openItems.filter((i: any) => i.status === "EN_REPARACION").length}</p>
+        </Card>
+        <Card className="p-3">
+          <p className="text-xs text-gray-500">Falta repuesto</p>
+          <p className="text-2xl font-bold text-red-600">
+            {openItems.filter((i: any) => i.needsPart && i.partStatus !== "COMPRADO").length}
+          </p>
         </Card>
         <Card className="p-3">
           <p className="text-xs text-gray-500">Recibidos (reparados)</p>
@@ -274,6 +355,15 @@ export default function TallerPage() {
                   </span>
                   <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded">{item.category}</span>
                   <span className="text-xs text-gray-500">Cant: {item.quantity}</span>
+                  {item.needsPart && item.partStatus !== "COMPRADO" && (
+                    <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">🧩 Falta repuesto</span>
+                  )}
+                  {item.needsPart && item.partStatus === "COMPRADO" && (
+                    <span className="text-xs bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded">🧩 Repuesto comprado</span>
+                  )}
+                  {(item.returnedQty || 0) > 0 && (
+                    <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded">📦 Devuelto: {item.returnedQty}/{item.quantity}</span>
+                  )}
                   {item.approvalRequests?.length > 0 && (
                     <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded">⏳ Pendiente: {item.approvalRequests[0].type}</span>
                   )}
@@ -286,6 +376,12 @@ export default function TallerPage() {
                 )}
                 <p className="text-sm text-gray-600 mt-1">🔴 Problema: {item.issue}</p>
                 {item.diagnostic && <p className="text-sm text-gray-600 mt-1">🔍 Diagnóstico: {item.diagnostic}</p>}
+                {item.needsPart && (
+                  <p className={`text-sm mt-1 ${item.partStatus === "COMPRADO" ? "text-emerald-700" : "text-red-700"}`}>
+                    🧩 Repuesto: {item.partName || "por definir"} · {item.partStatus === "COMPRADO" ? "comprado" : "pendiente de compra"}
+                  </p>
+                )}
+                {item.partNotes && <p className="text-xs text-gray-500 mt-1">🧩 {item.partNotes}</p>}
                 {item.notes && <p className="text-xs text-gray-500 mt-1">📝 {item.notes}</p>}
                 <p className="text-xs text-gray-400 mt-2">
                   👤 Técnico: {item.assignedTo?.name || "Sin asignar"} · Entrega: {fmtDate(item.deliveredAt)} ({item.deliveredBy?.name || "—"})
@@ -301,6 +397,9 @@ export default function TallerPage() {
                 )}
               </div>
               <div className="flex flex-col gap-2 min-w-[170px]">
+                <button onClick={() => openDiagnostic(item)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">
+                  📝 Diagnóstico / repuesto
+                </button>
                 {item.status === "EN_REVISION" && (
                   <button onClick={() => updateStatus(item, "EN_REPARACION")} className="px-3 py-3 rounded-lg text-sm font-bold bg-orange-500 text-white hover:bg-orange-600">
                     🔧 Empezar reparación
@@ -320,6 +419,11 @@ export default function TallerPage() {
                   <div className="px-3 py-2 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 text-center">
                     ⏳ Esperando aprobación admin
                   </div>
+                )}
+                {isAdmin && (item.status === "EN_REPARACION" || item.status === "REPARADO") && (
+                  <button onClick={() => openReturn(item)} className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700">
+                    📦 Devolver a bodega
+                  </button>
                 )}
                 {isAdmin && (
                   <button onClick={() => deleteItem(item)} className="px-3 py-2 rounded-lg text-xs text-gray-500 hover:bg-gray-100">
@@ -351,6 +455,14 @@ export default function TallerPage() {
                 </div>
                 <h3 className="font-semibold mt-2">{item.itemName}</h3>
                 {item.diagnostic && <p className="text-sm text-gray-600 mt-1">🔍 {item.diagnostic}</p>}
+                {item.needsPart && (
+                  <p className="text-xs text-gray-600 mt-1">
+                    🧩 Repuesto: {item.partName || "por definir"} · {item.partStatus === "COMPRADO" ? "comprado" : "pendiente"}
+                  </p>
+                )}
+                {(item.returnedQty || 0) > 0 && (
+                  <p className="text-xs text-gray-500 mt-1">📦 Devuelto a bodega: {item.returnedQty}/{item.quantity}</p>
+                )}
                 {item.notes && <p className="text-xs text-gray-500 mt-1">📝 {item.notes}</p>}
                 <p className="text-xs text-gray-400 mt-2">
                   Entrega: {fmtDate(item.deliveredAt)} ({item.deliveredBy?.name || "—"}) · Recepción: {fmtDate(item.receptionAt)} ({item.receivedBy?.name || "—"})
@@ -494,6 +606,115 @@ export default function TallerPage() {
             <Button onClick={confirmReceive} isLoading={saving}>
               <PackageCheck className="w-4 h-4 mr-1" /> Solicitar reintegro
             </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={!!editItem} onClose={() => setEditItem(null)} title="Diagnóstico y repuesto">
+        <div className="space-y-3 p-1">
+          <div className="rounded-lg bg-gray-50 border px-3 py-2 text-sm">
+            <strong>{editItem?.itemName}</strong> · Cant: {editItem?.quantity}
+            <p className="text-xs text-gray-500 mt-1">Problema reportado: {editItem?.issue}</p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">¿Qué está malo? (diagnóstico)</label>
+            <textarea
+              value={diagnosticText}
+              onChange={(e) => setDiagnosticText(e.target.value)}
+              rows={3}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+              placeholder="Ej: no enciende, fuente quemada, conector roto, módulo con pixel dañado..."
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+            <input type="checkbox" checked={needsPart} onChange={(e) => setNeedsPart(e.target.checked)} />
+            Necesita repuesto para repararse
+          </label>
+          {needsPart && (
+            <>
+              <Input
+                label="Repuesto que se necesita"
+                value={partName}
+                onChange={(e) => setPartName(e.target.value)}
+                placeholder="Ej: fuente de poder, módulo LED, cable, conector..."
+              />
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Estado del repuesto</label>
+                <select
+                  value={partStatus}
+                  onChange={(e) => setPartStatus(e.target.value)}
+                  className="w-full rounded-lg border px-3 py-2 text-sm"
+                >
+                  <option value="PENDIENTE">Pendiente de comprar</option>
+                  <option value="COMPRADO">Comprado / en camino</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Notas del repuesto</label>
+                <textarea
+                  value={partNotes}
+                  onChange={(e) => setPartNotes(e.target.value)}
+                  rows={2}
+                  className="w-full rounded-lg border px-3 py-2 text-sm"
+                  placeholder="Proveedor, costo, fecha de compra..."
+                />
+              </div>
+            </>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setEditItem(null)}>Cancelar</Button>
+            <Button onClick={saveDiagnostic} isLoading={saving}>Guardar</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={!!returnItem} onClose={() => setReturnItem(null)} title="Devolver a bodega">
+        <div className="space-y-3 p-1">
+          <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm">
+            <strong>{returnItem?.itemName}</strong> · En taller:{" "}
+            {Math.max(0, (returnItem?.quantity || 0) - (returnItem?.returnedQty || 0))} u
+            <p className="text-xs text-gray-600 mt-1">
+              Las unidades devueltas pasan de taller a disponible en bodega.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Cantidad a devolver"
+              type="number"
+              min="1"
+              max={Math.max(1, (returnItem?.quantity || 0) - (returnItem?.returnedQty || 0))}
+              value={returnQty}
+              onChange={(e) => setReturnQty(e.target.value)}
+            />
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Bodega destino</label>
+              <select
+                value={returnWarehouse}
+                onChange={(e) => setReturnWarehouse(e.target.value)}
+                className="w-full rounded-lg border px-3 py-2 text-sm"
+              >
+                {(warehouses.length ? warehouses.map((w: any) => w.name) : ["Bodega Cristo Rey", "Casa Nómada"]).map((name: string) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Notas de la devolución</label>
+            <textarea
+              value={returnNotes}
+              onChange={(e) => setReturnNotes(e.target.value)}
+              rows={2}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+              placeholder="Qué se reparó, pruebas realizadas..."
+            />
+          </div>
+          <p className="text-[11px] text-gray-500">
+            Se registra el movimiento en bitácora. Para que la próxima sincronización no lo revierta, actualizá también la columna H del inventario.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setReturnItem(null)}>Cancelar</Button>
+            <Button onClick={confirmReturn} isLoading={saving}>📦 Devolver a bodega</Button>
           </div>
         </div>
       </Modal>

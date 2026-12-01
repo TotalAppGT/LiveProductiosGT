@@ -1016,6 +1016,14 @@ export default function InventarioPage() {
                               </span>
                             )}
                           </div>
+                          {(item.repairQty || 0) > 0 && item.workshopItems?.[0] && (
+                            <p className="text-[11px] text-orange-600 mt-1">
+                              🔧 {item.workshopItems[0].diagnostic || item.workshopItems[0].issue}
+                              {item.workshopItems[0].needsPart && item.workshopItems[0].partStatus !== "COMPRADO"
+                                ? ` · Repuesto: ${item.workshopItems[0].partName || "por definir"}`
+                                : ""}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -1130,6 +1138,14 @@ export default function InventarioPage() {
                         <span className="text-xs text-red-600">❌ {item.lostQty} perdido(s)</span>
                       )}
                     </div>
+                    {(item.repairQty || 0) > 0 && item.workshopItems?.[0] && (
+                      <p className="text-[11px] text-orange-600 mt-1">
+                        🔧 {item.workshopItems[0].diagnostic || item.workshopItems[0].issue}
+                        {item.workshopItems[0].needsPart && item.workshopItems[0].partStatus !== "COMPRADO"
+                          ? ` · Repuesto: ${item.workshopItems[0].partName || "por definir"}`
+                          : ""}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <Badge size="sm" color={inventoryStatusColor(item.status)}>

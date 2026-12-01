@@ -29,23 +29,49 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: `Solo el encargado de ${warehouseName} puede recibir` }, { status: 403 });
     }
 
-    const updated = await prisma.inventoryItem.update({
-      where: { id: item.id },
-      data: { status: "DISPONIBLE", warehouse: warehouseName, location: warehouseName },
-    });
-
     const ws = await prisma.workshopItem.findFirst({
-      where: { inventoryItemId: item.id, status: { in: ["REPARADO", "DEVUELTO_A_BODEGA"] } },
+      where: { inventoryItemId: item.id, status: { notIn: ["DEVUELTO_A_BODEGA", "DESCARTADO"] } },
       orderBy: { createdAt: "desc" },
     });
+    const remaining = ws ? Math.max(0, ws.quantity - (ws.returnedQty || 0)) : 0;
+    const move = Math.min(remaining, item.repairQty);
+
+    const updated = await prisma.inventoryItem.update({
+      where: { id: item.id },
+      data: {
+        status: "DISPONIBLE",
+        warehouse: warehouseName,
+        location: warehouseName,
+        quantity: item.quantity + move,
+        repairQty: item.repairQty - move,
+      },
+    });
+
     if (ws) {
       await prisma.workshopItem.update({
         where: { id: ws.id },
         data: {
           status: "DEVUELTO_A_BODEGA",
+          returnedQty: (ws.returnedQty || 0) + move,
+          completedAt: new Date(),
           receptionAt: new Date(),
           receivedById: auth.payload.userId,
           receptionPhotos: [...(ws.receptionPhotos || []), ...(Array.isArray(photos) ? photos : [])],
+        },
+      }).catch(() => {});
+    }
+
+    if (move > 0) {
+      await prisma.inventoryMovement.create({
+        data: {
+          inventoryItemId: item.id,
+          itemName: item.name,
+          type: "ENTRADA",
+          fromWarehouse: "Taller",
+          toWarehouse: warehouseName,
+          quantity: move,
+          note: `Recibido en bodega desde taller${notes ? ` · ${notes}` : ""}`,
+          userId: auth.payload.userId,
         },
       }).catch(() => {});
     }

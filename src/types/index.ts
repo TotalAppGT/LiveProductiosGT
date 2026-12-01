@@ -215,6 +215,15 @@ export interface InventoryItem {
   createdAt: string;
   updatedAt: string;
   assignedTo?: User | null;
+  workshopItems?: {
+    id: string;
+    issue: string;
+    diagnostic?: string | null;
+    needsPart?: boolean;
+    partName?: string | null;
+    partStatus?: string | null;
+    status?: string;
+  }[];
 }
 
 export interface Vehicle {

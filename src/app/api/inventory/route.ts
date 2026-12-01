@@ -49,6 +49,20 @@ export async function GET(request: NextRequest) {
           assignedTo: {
             select: { id: true, name: true },
           },
+          workshopItems: {
+            where: { status: { notIn: ["DEVUELTO_A_BODEGA", "DESCARTADO"] } },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: {
+              id: true,
+              issue: true,
+              diagnostic: true,
+              needsPart: true,
+              partName: true,
+              partStatus: true,
+              status: true,
+            },
+          },
         },
       }),
       prisma.inventoryItem.count({ where }),

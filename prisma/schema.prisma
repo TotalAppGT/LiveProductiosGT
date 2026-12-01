@@ -591,6 +591,11 @@ model WorkshopItem {
   category        String        @default("AUDIO")
   issue           String
   diagnostic      String?
+  needsPart       Boolean       @default(false)
+  partName        String?
+  partStatus      String        @default("NO_REQUIERE") // NO_REQUIERE | PENDIENTE | COMPRADO
+  partNotes       String?       @db.Text
+  returnedQty     Int           @default(0)
   status          String        @default("EN_REVISION")
   source          String?       // HOJA_H = importado de la columna H (taller)
   quantity        Int           @default(1)
