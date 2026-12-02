@@ -32,9 +32,15 @@ export function matchInventoryItem<T extends MatchableInventory>(name: string, i
   const scored: { item: T; score: number; length: number }[] = [];
   for (const item of items) {
     const target = normalizeItemName(item.name);
+    const compact = target.replace(/\s+/g, "");
     let score = 0;
     for (const token of tokens) {
-      if (target.includes(token)) score++;
+      const variants = new Set<string>([token]);
+      const numericFirst = token.match(/^(\d+)([a-z]+)$/);
+      if (numericFirst) variants.add(numericFirst[1]);
+      const lettersFirst = token.match(/^([a-z]+)(\d+)$/);
+      if (lettersFirst) variants.add(lettersFirst[2]);
+      if (Array.from(variants).some((v) => target.includes(v) || compact.includes(v))) score++;
     }
     if (score > 0) scored.push({ item, score, length: target.length });
   }
@@ -48,7 +54,9 @@ export function matchInventoryItem<T extends MatchableInventory>(name: string, i
   if (tied.length > 1) return null;
 
   if (top.score >= 2) return top.item;
-  // Una sola palabra larga ("semaforo", "andromeda") también sirve.
-  if (tokens[0].length >= 5 && top.score === 1) return top.item;
+  // Una sola palabra larga ("semaforo", "andromeda") o un modelo numérico
+  // ("2000") también sirve para vincular.
+  const only = tokens[0];
+  if ((only.length >= 5 || (/^\d+$/.test(only) && only.length >= 4)) && top.score === 1) return top.item;
   return null;
 }

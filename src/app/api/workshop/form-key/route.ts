@@ -8,7 +8,10 @@ export async function GET(request: NextRequest) {
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     if (!hasMinRole(auth.payload, "JEFE")) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
 
-    const origin = new URL(request.url).origin;
+    const forwardedHost = request.headers.get("x-forwarded-host");
+    const host = forwardedHost || request.headers.get("host") || new URL(request.url).host;
+    const proto = request.headers.get("x-forwarded-proto") || "https";
+    const origin = `${proto}://${host}`;
     return NextResponse.json({
       success: true,
       data: {
