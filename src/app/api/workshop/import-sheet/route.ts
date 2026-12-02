@@ -8,13 +8,29 @@ import { matchInventoryItem, normalizeItemName } from "@/lib/workshop-match";
 const TALLER_SHEET_ID = "1vNpJDK_MUVD4NypW7QnFjv0IAw812FsZuaoNIQTCVxw";
 const TALLER_GID = "0";
 
-function mapStatus(estatus: string, observacion: string) {
+function mapStatus(estatus: string, observacion: string, comentario = "") {
   const est = normalizeItemName(estatus);
   const obs = normalizeItemName(observacion);
-  if (obs.includes("entregado a bodega")) return "DEVUELTO_A_BODEGA";
+  const com = normalizeItemName(comentario);
+  if (obs.includes("entregado a bodega") || est.includes("entregado")) return "DEVUELTO_A_BODEGA";
+  if (est.includes("pendiente")) return "PENDIENTE";
   if (est.includes("reparad")) return "REPARADO";
-  if (est.includes("reparacion") || est.includes("revision")) return "EN_REPARACION";
-  return "EN_REVISION";
+  if (est.includes("reparacion")) return "EN_REPARACION";
+  if (est.includes("revision")) return "EN_REVISION";
+  if (com.includes("obsolet")) return "POR_DESCARTAR";
+  return "PENDIENTE";
+}
+
+function parseSheetDate(value: unknown): Date | null {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const dmy = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const d = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(text);
+  return isNaN(d.getTime()) ? null : d;
 }
 
 export async function POST(request: NextRequest) {
@@ -81,6 +97,7 @@ export async function POST(request: NextRequest) {
       deliveredAt: Date;
       completedAt: Date | null;
       receptionAt: Date | null;
+      deliveryPhotos: string[];
       notes: string | null;
     }[] = [];
     const unmatched: string[] = [];
@@ -96,11 +113,15 @@ export async function POST(request: NextRequest) {
       const problema = row[4] || "";
       const comentario = row[5] || "";
       const repuesto = row[6] || "";
+      const fechaRecepcion = parseSheetDate(row[7]);
+      const fechaEgreso = parseSheetDate(row[8]);
+      const foto = row[9] || "";
 
-      const status = mapStatus(estatus, observacion);
+      const status = mapStatus(estatus, observacion, comentario);
       const matched = matchInventoryItem(itemName, inventory);
       if (!matched) unmatched.push(itemName);
       const needsPart = Boolean(repuesto) || /repuesto|conseguir|comprar/i.test(comentario);
+      const closed = status === "DEVUELTO_A_BODEGA";
 
       byStatus[status] = (byStatus[status] || 0) + 1;
       data.push({
@@ -112,15 +133,16 @@ export async function POST(request: NextRequest) {
         partName: repuesto || null,
         partStatus: repuesto ? "PENDIENTE" : "NO_REQUIERE",
         partNotes: null,
-        returnedQty: status === "DEVUELTO_A_BODEGA" ? quantity : 0,
+        returnedQty: closed ? quantity : 0,
         status,
         source: "HOJA_TALLER",
         quantity,
         inventoryItemId: matched?.id || null,
         createdById: userId,
-        deliveredAt: now,
-        completedAt: status === "DEVUELTO_A_BODEGA" ? now : null,
-        receptionAt: status === "DEVUELTO_A_BODEGA" ? now : null,
+        deliveredAt: fechaRecepcion || now,
+        completedAt: closed ? fechaEgreso || now : null,
+        receptionAt: closed ? fechaEgreso || now : null,
+        deliveryPhotos: foto ? [foto] : [],
         notes: `Hoja de taller · Estatus: ${estatus || "—"} · Observación: ${observacion || "—"}`,
       });
     }

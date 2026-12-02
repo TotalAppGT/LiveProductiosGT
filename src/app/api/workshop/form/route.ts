@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { logBitacora } from "@/lib/bitacora";
 import { WORKSHOP_FORM_KEY } from "@/lib/workshop-form";
 import { matchInventoryItem, normalizeItemName } from "@/lib/workshop-match";
 import { returnWorkshopToBodega } from "@/lib/workshop-return";
@@ -8,13 +9,18 @@ import { DEFAULT_WAREHOUSE } from "@/lib/inventory";
 const OPEN_EXCLUDED = ["DEVUELTO_A_BODEGA", "DESCARTADO"];
 
 function mapStatus(raw: string, observation: string): string {
-  const text = normalizeItemName(`${raw} ${observation}`);
-  if (text.includes("entregado a bodega") || text.includes("devuelto")) return "DEVUELTO_A_BODEGA";
-  if (text.includes("reparad")) return "REPARADO";
-  if (text.includes("reparacion")) return "EN_REPARACION";
-  if (text.includes("descart")) return "POR_DESCARTAR";
-  if (text.includes("revision")) return "EN_REVISION";
-  return "EN_REVISION";
+  const st = normalizeItemName(raw);
+  const obs = normalizeItemName(observation);
+  if (st.includes("entregado") || st.includes("devuelto") || obs.includes("entregado a bodega")) {
+    return "DEVUELTO_A_BODEGA";
+  }
+  if (st.includes("obsolet") || (st.includes("pendiente") && obs.includes("obsolet"))) return "POR_DESCARTAR";
+  if (st.includes("pendiente")) return "PENDIENTE";
+  if (st.includes("reparad")) return "REPARADO";
+  if (st.includes("reparacion")) return "EN_REPARACION";
+  if (st.includes("revision")) return "EN_REVISION";
+  if (obs.includes("obsolet")) return "POR_DESCARTAR";
+  return "PENDIENTE";
 }
 
 function mapPartStatus(raw: string): string {
@@ -22,6 +28,12 @@ function mapPartStatus(raw: string): string {
   if (text.includes("comprad") || text.includes("camino") || text.includes("listo")) return "COMPRADO";
   if (text.includes("no") && text.includes("requiere")) return "NO_REQUIERE";
   return "PENDIENTE";
+}
+
+function parseDate(value: unknown): Date | null {
+  if (!value) return null;
+  const date = new Date(String(value));
+  return isNaN(date.getTime()) ? null : date;
 }
 
 export async function POST(request: NextRequest) {
@@ -36,6 +48,10 @@ export async function POST(request: NextRequest) {
     const itemName = String(body?.itemName || "").trim();
     const quantity = Math.max(1, Number(body?.quantity) || 1);
     const warehouse = String(body?.toWarehouse || DEFAULT_WAREHOUSE);
+    const notes = body?.notes ? String(body.notes) : undefined;
+    const photos = Array.isArray(body?.photos)
+      ? body.photos.map(String).filter(Boolean).slice(0, 4)
+      : [];
 
     if (!itemName) return NextResponse.json({ success: false, error: "Nombre del ítem requerido" }, { status: 400 });
 
@@ -77,19 +93,39 @@ export async function POST(request: NextRequest) {
         qty: body?.quantity,
         toWarehouse: warehouse,
         userId: String(actorId),
-        notes: body?.notes ? String(body.notes) : undefined,
+        notes,
+        photos,
         inventoryItemId: body?.inventoryItemId ? String(body.inventoryItemId) : undefined,
+        returnedAt: body?.returnedAt ? String(body.returnedAt) : null,
       });
       if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: result.status });
       return NextResponse.json({ success: true, data: result.workshop, message: `Devuelto a ${warehouse}` });
     }
 
     // Alta o actualización desde el formulario.
-    const status = mapStatus(String(body?.status || ""), String(body?.observation || ""));
+    const observation = String(body?.observation || "");
+    const status = mapStatus(String(body?.status || ""), observation);
+    const deliveredAt = parseDate(body?.deliveredAt || body?.receivedAt) || new Date();
+    const returnedAt = parseDate(body?.returnedAt);
     const inventory = await prisma.inventoryItem.findMany({ select: { id: true, name: true, category: true } });
     const matched = matchInventoryItem(itemName, inventory);
 
-    const data = {
+    const data: {
+      itemName: string;
+      category: string;
+      issue: string;
+      diagnostic: string | null;
+      needsPart: boolean;
+      partName: string | null;
+      partStatus: string;
+      partNotes: string | null;
+      quantity: number;
+      status: string;
+      source: string;
+      deliveredAt: Date;
+      inventoryItemId?: string;
+      deliveryPhotos?: string[];
+    } = {
       itemName,
       category: matched?.category || "OTRO",
       issue: String(body?.issue || body?.problem || "Sin problema reportado").trim(),
@@ -101,7 +137,9 @@ export async function POST(request: NextRequest) {
       quantity,
       status,
       source: "HOJA_TALLER",
+      deliveredAt,
       ...(matched ? { inventoryItemId: matched.id } : {}),
+      ...(photos.length ? { deliveryPhotos: photos } : {}),
     };
 
     const existing = await prisma.workshopItem.findFirst({
@@ -118,8 +156,7 @@ export async function POST(request: NextRequest) {
           data: {
             ...data,
             createdById: actorId,
-            deliveredAt: new Date(),
-            notes: "Creado desde formulario de taller",
+            notes: notes || "Creado desde formulario de taller",
           },
         });
 
@@ -162,11 +199,34 @@ export async function POST(request: NextRequest) {
         qty: quantity,
         toWarehouse: warehouse,
         userId: actorId,
-        notes: body?.notes ? String(body.notes) : undefined,
+        notes,
+        photos,
+        returnedAt,
       });
       if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: result.status });
       return NextResponse.json({ success: true, data: result.workshop, message: `Devuelto a ${warehouse}` });
     }
+
+    await logBitacora({
+      type: existing ? "AJUSTE" : "ENTREGA_TALLER",
+      itemName,
+      quantity,
+      inventoryItemId: matched?.id || null,
+      workshopItemId: ticket.id,
+      userId: actorId,
+      fromWarehouse: existing ? "Taller" : "Bodega",
+      toWarehouse: "Taller",
+      notes: [
+        `Formulario de taller: ${status}`,
+        observation ? `Observación: ${observation}` : "",
+        body?.issue ? `Problema: ${body.issue}` : "",
+        notes || "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      photos,
+      toStatus: status,
+    }).catch(() => {});
 
     return NextResponse.json({ success: true, data: ticket, message: "Taller actualizado" });
   } catch (error) {

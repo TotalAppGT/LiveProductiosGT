@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 
 const STATUS_LABELS: Record<string, string> = {
+  PENDIENTE: "Pendiente",
   EN_REVISION: "En revisión",
   EN_REPARACION: "En reparación",
   REPARADO: "Reparado (esperando reintegro)",
@@ -19,6 +20,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const STATUS_COLORS: Record<string, string> = {
+  PENDIENTE: "bg-slate-100 text-slate-700",
   EN_REVISION: "bg-yellow-100 text-yellow-700",
   EN_REPARACION: "bg-orange-100 text-orange-700",
   REPARADO: "bg-emerald-100 text-emerald-700",
@@ -27,7 +29,7 @@ const STATUS_COLORS: Record<string, string> = {
   DEVUELTO_A_BODEGA: "bg-blue-100 text-blue-700",
 };
 
-const OPEN_STATUSES = ["EN_REVISION", "EN_REPARACION", "REPARADO", "POR_DESCARTAR"];
+const OPEN_STATUSES = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "POR_DESCARTAR"];
 const CLOSED_STATUSES = ["DEVUELTO_A_BODEGA", "DESCARTADO"];
 
 function fmtDate(value?: string | null) {
@@ -366,10 +368,14 @@ export default function TallerPage() {
         Flujo: devolución del cuadro → entrega a taller (bitácora) → reparación → recepción y vuelta al inventario.
       </p>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
         <Card className="p-3">
           <p className="text-xs text-gray-500">En taller</p>
           <p className="text-2xl font-bold">{openItems.length}</p>
+        </Card>
+        <Card className="p-3">
+          <p className="text-xs text-gray-500">Pendientes</p>
+          <p className="text-2xl font-bold text-slate-600">{openItems.filter((i: any) => i.status === "PENDIENTE").length}</p>
         </Card>
         <Card className="p-3">
           <p className="text-xs text-gray-500">En revisión</p>

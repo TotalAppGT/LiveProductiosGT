@@ -17,10 +17,14 @@ export async function returnWorkshopToBodega(opts: {
   notes?: string;
   photos?: string[];
   inventoryItemId?: string | null;
+  returnedAt?: string | Date | null;
 }): Promise<ReturnResult> {
-  const { workshopItemId, qty, toWarehouse, userId, notes, photos, inventoryItemId } = opts;
+  const { workshopItemId, qty, toWarehouse, userId, notes, photos, inventoryItemId, returnedAt } = opts;
   const current = await prisma.workshopItem.findUnique({ where: { id: workshopItemId } });
   if (!current) return { ok: false, error: "Registro no encontrado", status: 404 };
+
+  const when = returnedAt ? new Date(returnedAt) : new Date();
+  const returnDate = isNaN(when.getTime()) ? new Date() : when;
 
   const already = current.returnedQty || 0;
   const remaining = Math.max(0, current.quantity - already);
@@ -37,11 +41,11 @@ export async function returnWorkshopToBodega(opts: {
 
   const data: Record<string, unknown> = {
     returnedQty: newReturned,
-    receptionAt: new Date(),
+    receptionAt: returnDate,
     receivedById: userId,
     status: full ? "DEVUELTO_A_BODEGA" : current.status,
   };
-  if (full) data.completedAt = new Date();
+  if (full) data.completedAt = returnDate;
   if (inventoryItemId !== undefined) data.inventoryItemId = inventoryItemId || null;
   if (photos?.length) data.receptionPhotos = [...(current.receptionPhotos || []), ...photos];
 
