@@ -833,7 +833,7 @@ export default function TallerPage() {
             </div>
           </div>
           <ol className="list-decimal ml-4 space-y-1 text-xs text-gray-600">
-            <li>Abrí el enlace <b>Formulario en el celular</b> con la cuenta <b>totalappgt@gmail.com</b>.</li>
+            <li>Abrí el enlace <b>Formulario en el celular</b> con la cuenta <b>liveproductionsgt@gmail.com</b>.</li>
             <li>La primera vez autorizá los permisos de Google.</li>
             <li>En el celular: menú del navegador → <b>Agregar a pantalla de inicio</b>.</li>
             <li>También podés abrirlo desde la hoja: menú <b>Taller → Abrir formulario</b>.</li>

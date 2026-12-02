@@ -24,6 +24,7 @@ function mapStatus(estatus: string, observacion: string, comentario = "") {
 function parseSheetDate(value: unknown): Date | null {
   const text = String(value ?? "").trim();
   if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return new Date(`${text}T12:00:00-06:00`);
   const dmy = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmy) {
     const d = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
