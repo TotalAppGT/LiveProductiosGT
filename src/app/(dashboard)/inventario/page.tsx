@@ -309,7 +309,7 @@ export default function InventarioPage() {
       const res = await fetch("/api/inventory/import", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: true }),
+        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: true, preserveQuantities: true }),
       });
       const json = await res.json();
       if (json.success) {
@@ -1199,7 +1199,7 @@ export default function InventarioPage() {
           </p>
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
             <p className="text-xs text-blue-800 dark:text-blue-200 mb-2">
-              O sincronizá directo desde la hoja fija <b>INVENTARIO DISPONIBLE</b>: actualiza cantidades exactas, crea nuevos, pone en 0 los que ya no están y trae <b>taller (Jose Marroquin)</b> y <b>perdido</b> de las columnas H y K.
+              O sincronizá el catálogo desde la hoja fija <b>INVENTARIO DISPONIBLE</b>: agrega ítems nuevos y actualiza secciones. Las <b>cantidades, el taller y los perdidos se manejan en el sistema</b> y no se sobrescriben.
             </p>
             <Button size="sm" onClick={syncInventory} isLoading={syncing}>Sincronizar ahora</Button>
           </div>

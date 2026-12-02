@@ -22,6 +22,7 @@ export async function POST(request: NextRequest) {
     const contentType = request.headers.get("content-type") || "";
     let mode = "append";
     let zeroMissing = true;
+    let preserveQuantities = false;
     let items: ParsedInventoryItem[] = [];
 
     if (contentType.includes("multipart/form-data")) {
@@ -41,6 +42,7 @@ export async function POST(request: NextRequest) {
       mode = body.mode || "sync";
       zeroMissing = body.zeroMissing !== false;
       if (body.source === "google") {
+        preserveQuantities = body.preserveQuantities !== false;
         const sheetId = String(body.sheetId || INVENTORY_SHEET_ID);
         const gid = String(body.gid || INVENTORY_GID);
         const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
@@ -119,15 +121,21 @@ export async function POST(request: NextRequest) {
         if (ex) {
           await prisma.inventoryItem.update({
             where: { id: ex.id },
-            data: {
-              quantity: d.quantity,
-              repairQty: d.repairQty,
-              repairResponsible: d.repairResponsible,
-              lostQty: d.lostQty,
-              ...(d.section ? { section: d.section } : {}),
-              ...(d.category ? { category: d.category } : {}),
-              lastCheckedAt: new Date(),
-            },
+            data: preserveQuantities
+              ? {
+                  ...(d.section ? { section: d.section } : {}),
+                  ...(d.category ? { category: d.category } : {}),
+                  lastCheckedAt: new Date(),
+                }
+              : {
+                  quantity: d.quantity,
+                  repairQty: d.repairQty,
+                  repairResponsible: d.repairResponsible,
+                  lostQty: d.lostQty,
+                  ...(d.section ? { section: d.section } : {}),
+                  ...(d.category ? { category: d.category } : {}),
+                  lastCheckedAt: new Date(),
+                },
           });
           updated++;
         } else {
@@ -135,7 +143,7 @@ export async function POST(request: NextRequest) {
           created++;
         }
       }
-      if (zeroMissing) {
+      if (zeroMissing && !preserveQuantities) {
         const missing = existing.filter((e) => e.status === "DISPONIBLE" && !seen.has(norm(e.name)));
         if (missing.length) {
           await prisma.inventoryItem.updateMany({
@@ -152,6 +160,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      if (!preserveQuantities) {
       // Reflejar la columna H en el módulo de Taller: crea/actualiza un
       // ticket por ítem, asignado a Jose Marroquin, y cierra los que ya no
       // están en taller según la hoja.
@@ -232,6 +241,8 @@ export async function POST(request: NextRequest) {
         });
         workshopClosed++;
       }
+      }
+
     } else if (mode === "merge") {
       // Sumar/agregar sin borrar: si el ítem existe (por nombre) se SUMA la cantidad; si no, se crea.
       const existing = await prisma.inventoryItem.findMany({ select: { id: true, name: true, status: true } });
@@ -289,7 +300,9 @@ export async function POST(request: NextRequest) {
       sections,
       message:
         mode === "sync"
-          ? `${created} nuevos · ${updated} actualizados · ${zeroed} en 0 · ${repairItems} en taller · ${lostItems} perdidos · Taller: ${workshopCreated} nuevos, ${workshopUpdated} actualizados, ${workshopClosed} cerrados`
+          ? preserveQuantities
+            ? `${created} nuevos · ${updated} actualizados (catálogo) · cantidades del sistema preservadas`
+            : `${created} nuevos · ${updated} actualizados · ${zeroed} en 0 · ${repairItems} en taller · ${lostItems} perdidos · Taller: ${workshopCreated} nuevos, ${workshopUpdated} actualizados, ${workshopClosed} cerrados`
           : mode === "merge"
           ? `${created} nuevos · ${updated} sumados`
           : `${created} ítems importados`,
