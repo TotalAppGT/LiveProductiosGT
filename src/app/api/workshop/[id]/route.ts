@@ -4,6 +4,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { notifyApprovers } from "@/lib/approvals";
 import { logBitacora } from "@/lib/bitacora";
 import { DEFAULT_WAREHOUSE } from "@/lib/inventory";
+import { returnWorkshopToBodega } from "@/lib/workshop-return";
 
 const OPEN_FOR_CANCEL = ["EN_REVISION", "EN_REPARACION", "REPARADO", "POR_DESCARTAR"];
 
@@ -31,6 +32,7 @@ export async function PUT(
       partStatus,
       partNotes,
       returnQty,
+      inventoryItemId,
     } = body;
 
     const current = await prisma.workshopItem.findUnique({ where: { id } });
@@ -47,6 +49,7 @@ export async function PUT(
       data.partStatus = ["NO_REQUIERE", "PENDIENTE", "COMPRADO"].includes(partStatus) ? partStatus : "PENDIENTE";
     }
     if (partNotes !== undefined) data.partNotes = partNotes || null;
+    if (inventoryItemId !== undefined) data.inventoryItemId = inventoryItemId || null;
     let statusLogged = false;
 
     // REPARADO → solicitud de REINTEGRO (admin elige/confirma bodega). NO vuelve aún.
@@ -142,95 +145,29 @@ export async function PUT(
     // Devolución a bodega: mueve a disponible SOLO las unidades que están en
     // taller, para no duplicar inventario si la hoja ya venía actualizada.
     if (status === "DEVUELTO_A_BODEGA") {
-      const alreadyReturned = current.returnedQty || 0;
-      const remaining = Math.max(0, current.quantity - alreadyReturned);
-      if (remaining <= 0) {
-        return NextResponse.json({ success: false, error: "Este registro ya fue devuelto por completo" }, { status: 400 });
+      if (Object.keys(data).length > 0) {
+        await prisma.workshopItem.update({ where: { id }, data }).catch(() => {});
       }
-
-      const requested = Number(returnQty);
-      const qty = Math.min(
-        remaining,
-        Math.max(1, Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : remaining)
-      );
-      const destino = toWarehouse || DEFAULT_WAREHOUSE;
-      const newReturned = alreadyReturned + qty;
-      const full = newReturned >= current.quantity;
-
-      if (Array.isArray(receptionPhotos)) data.receptionPhotos = receptionPhotos;
-      data.returnedQty = newReturned;
-      data.receptionAt = new Date();
-      data.receivedById = receivedById || auth.payload.userId;
-      data.status = full ? "DEVUELTO_A_BODEGA" : current.status;
-      if (full) data.completedAt = new Date();
-
-      if (current.inventoryItemId) {
-        const inv = await prisma.inventoryItem.findUnique({ where: { id: current.inventoryItemId } });
-        if (inv) {
-          // Lo que realmente sigue en taller es repairQty. Si la hoja ya lo
-          // pasó a disponible, move = 0 y solo se cierra el ticket.
-          const move = Math.min(qty, inv.repairQty);
-          await prisma.inventoryItem.update({
-            where: { id: inv.id },
-            data: {
-              quantity: inv.quantity + move,
-              repairQty: inv.repairQty - move,
-              status: "DISPONIBLE",
-              location: destino,
-              warehouse: destino,
-            },
-          });
-          await prisma.inventoryMovement
-            .create({
-              data: {
-                inventoryItemId: inv.id,
-                itemName: inv.name,
-                type: "ENTRADA",
-                fromWarehouse: "Taller",
-                toWarehouse: destino,
-                quantity: move,
-                note: [
-                  `Devolución de taller: ${qty} u (${full ? "íntegra" : "parcial"})`,
-                  diagnostic || current.diagnostic ? `Diagnóstico: ${diagnostic || current.diagnostic}` : "",
-                  partName || current.partName ? `Repuesto: ${partName || current.partName}` : "",
-                  notes || "",
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-                userId: auth.payload.userId,
-              },
-            })
-            .catch(() => {});
-        }
-      }
-
-      if (full) {
-        await prisma.approvalRequest
-          .updateMany({
-            where: { workshopItemId: current.id, type: "REINTEGRO", status: "PENDIENTE" },
-            data: {
-              status: "APROBADA",
-              approvedById: auth.payload.userId,
-              resolvedAt: new Date(),
-              notes: `Cerrado por devolución directa a ${destino}`,
-            },
-          })
-          .catch(() => {});
-      }
-
-      await logBitacora({
-        type: "RECIBIDO",
-        itemName: current.itemName,
-        quantity: qty,
-        inventoryItemId: current.inventoryItemId,
-        workshopItemId: current.id,
-        userId: auth.payload.userId,
-        fromWarehouse: "Taller",
-        toWarehouse: destino,
-        notes: `Devolución ${full ? "íntegra" : "parcial"} a bodega (${qty} u)${diagnostic ? ` · ${diagnostic}` : ""}`,
-        toStatus: "DISPONIBLE",
+      const result = await returnWorkshopToBodega({
+        workshopItemId: id,
+        qty: returnQty,
+        toWarehouse,
+        userId: receivedById || auth.payload.userId,
+        notes,
+        photos: Array.isArray(receptionPhotos) ? receptionPhotos : undefined,
+        inventoryItemId: inventoryItemId !== undefined ? inventoryItemId : undefined,
       });
-      statusLogged = true;
+      if (!result.ok) {
+        return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+      }
+      const left = Math.max(0, result.workshop.quantity - result.workshop.returnedQty);
+      return NextResponse.json({
+        success: true,
+        data: result.workshop,
+        message: result.full
+          ? `Devuelto a bodega (${result.returnedQty} u).`
+          : `Devolución parcial: ${result.returnedQty} u. Quedan ${left} en taller.`,
+      });
     }
 
     if (status === "EN_REPARACION" || status === "EN_REVISION") {

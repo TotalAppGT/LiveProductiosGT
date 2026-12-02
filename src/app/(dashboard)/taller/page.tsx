@@ -93,6 +93,11 @@ export default function TallerPage() {
   const [returnQty, setReturnQty] = useState("1");
   const [returnWarehouse, setReturnWarehouse] = useState("Bodega Cristo Rey");
   const [returnNotes, setReturnNotes] = useState("");
+  const [returnInventoryId, setReturnInventoryId] = useState("");
+
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [showFormInfo, setShowFormInfo] = useState(false);
+  const [formInfo, setFormInfo] = useState<any>(null);
 
   const isAdmin = user?.role === "DUENO" || user?.role === "ADMIN" || user?.role === "JEFE";
 
@@ -103,7 +108,7 @@ export default function TallerPage() {
       const [woRes, uRes, iRes, whRes] = await Promise.all([
         fetch("/api/workshop", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/users/list", { headers: { Authorization: `Bearer ${token}` } }),
-        fetch("/api/inventory?status=DISPONIBLE&limit=500&thumb=1", { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("/api/inventory?limit=1000&thumb=1", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/warehouses", { headers: { Authorization: `Bearer ${token}` } }),
       ]);
       const [woJson, uJson, iJson, whJson] = await Promise.all([woRes.json(), uRes.json(), iRes.json(), whRes.json()]);
@@ -124,7 +129,8 @@ export default function TallerPage() {
 
   const filteredInventory = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
-    const list = q ? inventory.filter((i: any) => (i.name || "").toLowerCase().includes(q)) : inventory;
+    const available = inventory.filter((i: any) => i.status === "DISPONIBLE" && (i.quantity || 0) > 0);
+    const list = q ? available.filter((i: any) => (i.name || "").toLowerCase().includes(q)) : available;
     return list.slice(0, 40);
   }, [inventory, invSearch]);
 
@@ -252,6 +258,7 @@ export default function TallerPage() {
     setReturnQty(String(remaining || item.quantity || 1));
     setReturnWarehouse(item.inventoryItem?.warehouse || "Bodega Cristo Rey");
     setReturnNotes("");
+    setReturnInventoryId(item.inventoryItemId || "");
   }
 
   async function confirmReturn() {
@@ -265,10 +272,45 @@ export default function TallerPage() {
         returnQty: Number(returnQty) || undefined,
         toWarehouse: returnWarehouse,
         notes: mergedNotes,
+        inventoryItemId: returnInventoryId || null,
       });
       if (ok) setReturnItem(null);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function syncTallerSheet() {
+    if (!confirm("¿Reemplazar la lista de taller del sistema con la hoja de Google? Se conserva lo que está en la hoja.")) return;
+    setSyncingSheet(true);
+    try {
+      const res = await fetch("/api/workshop/import-sheet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ replace: true }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(`Hoja importada: ${json.data.imported} ítems · ${json.data.matched} vinculados`);
+        fetchData();
+      } else toast.error(json.error || "Error al importar");
+    } catch {
+      toast.error("Error al importar la hoja");
+    } finally {
+      setSyncingSheet(false);
+    }
+  }
+
+  async function openFormInfo() {
+    setShowFormInfo(true);
+    if (formInfo) return;
+    try {
+      const res = await fetch("/api/workshop/form-key", { headers: { Authorization: `Bearer ${token}` } });
+      const json = await res.json();
+      if (json.success) setFormInfo(json.data);
+      else toast.error(json.error || "Error");
+    } catch {
+      toast.error("Error al obtener el formulario");
     }
   }
 
@@ -302,14 +344,22 @@ export default function TallerPage() {
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
         <h1 className="text-2xl font-bold flex items-center gap-2">
           <Wrench className="w-6 h-6" /> Taller
         </h1>
         {isAdmin && (
-          <Button onClick={() => { resetSend(); setShowSend(true); }}>
-            <Plus className="w-4 h-4 mr-1" /> Enviar a taller
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={syncTallerSheet} isLoading={syncingSheet}>
+              📥 Sincronizar hoja
+            </Button>
+            <Button variant="outline" onClick={openFormInfo}>
+              📱 Formulario
+            </Button>
+            <Button onClick={() => { resetSend(); setShowSend(true); }}>
+              <Plus className="w-4 h-4 mr-1" /> Enviar a taller
+            </Button>
+          </div>
         )}
       </div>
       <p className="text-sm text-gray-500 mb-5">
@@ -700,6 +750,26 @@ export default function TallerPage() {
             </div>
           </div>
           <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Ítem de inventario a afectar</label>
+            <select
+              value={returnInventoryId}
+              onChange={(e) => setReturnInventoryId(e.target.value)}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+            >
+              <option value="">— Sin vincular (solo cerrar el ticket) —</option>
+              {inventory.map((inv: any) => (
+                <option key={inv.id} value={inv.id}>
+                  {inv.name} · {inv.section || "—"} · disp. {inv.quantity}
+                </option>
+              ))}
+            </select>
+            {!returnItem?.inventoryItemId && (
+              <p className="text-[11px] text-amber-700 mt-1">
+                Este ticket no tiene inventario vinculado. Elegí el ítem para mover las unidades a disponible.
+              </p>
+            )}
+          </div>
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Notas de la devolución</label>
             <textarea
               value={returnNotes}
@@ -715,6 +785,47 @@ export default function TallerPage() {
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setReturnItem(null)}>Cancelar</Button>
             <Button onClick={confirmReturn} isLoading={saving}>📦 Devolver a bodega</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={showFormInfo} onClose={() => setShowFormInfo(false)} title="Formulario para Taller">
+        <div className="space-y-3 text-sm">
+          <p className="text-gray-600">
+            Con este formulario se actualiza la hoja de taller y el sistema al mismo tiempo.
+          </p>
+          <div className="rounded-lg bg-gray-50 border p-3 space-y-2">
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-gray-400">URL del sistema</p>
+              <code className="block text-xs break-all">{formInfo?.endpoint || "Cargando..."}</code>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-gray-400">Clave del formulario</p>
+              <div className="flex items-center gap-2">
+                <code className="block text-xs">{formInfo?.key || "..."}</code>
+                {formInfo?.key && (
+                  <button
+                    onClick={() => navigator.clipboard.writeText(formInfo.key).then(() => toast.success("Clave copiada"))}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    Copiar
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          <ol className="list-decimal ml-4 space-y-1 text-xs text-gray-600">
+            <li>Abrí la hoja de taller → <b>Extensiones → Apps Script</b>.</li>
+            <li>Pegá <b>Code.gs</b> y <b>Formulario.html</b> del paquete <b>Taller-AppsScript</b>.</li>
+            <li>Reemplazá <b>API_URL</b> y <b>API_KEY</b> con los datos de arriba.</li>
+            <li>Guardá, recargá la hoja y usá el menú <b>Taller → Abrir formulario</b>.</li>
+            <li>Para celular: <b>Implementar → Nueva implementación → Aplicación web</b>.</li>
+          </ol>
+          <p className="text-[11px] text-gray-500">
+            El paquete está en <code>C:\Users\Dany\Documents\A Live Productions\Taller-AppsScript</code>.
+          </p>
+          <div className="flex justify-end">
+            <Button onClick={() => setShowFormInfo(false)}>Cerrar</Button>
           </div>
         </div>
       </Modal>
