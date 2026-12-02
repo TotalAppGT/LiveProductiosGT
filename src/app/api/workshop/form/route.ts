@@ -123,6 +123,39 @@ export async function POST(request: NextRequest) {
           },
         });
 
+    // Alta nueva: mover unidades de disponible a taller también en el sistema.
+    // La hoja de inventario se ajusta desde Apps Script; la próxima
+    // sincronización confirma los mismos valores.
+    if (!existing && matched && status !== "DEVUELTO_A_BODEGA") {
+      const inv = await prisma.inventoryItem.findUnique({ where: { id: matched.id } });
+      if (inv) {
+        const move = Math.min(quantity, inv.quantity);
+        await prisma.inventoryItem.update({
+          where: { id: inv.id },
+          data: {
+            quantity: inv.quantity - move,
+            repairQty: inv.repairQty + move,
+            status: "EN_REPARACION",
+            location: "Taller",
+          },
+        });
+        await prisma.inventoryMovement
+          .create({
+            data: {
+              inventoryItemId: inv.id,
+              itemName: inv.name,
+              type: "SALIDA",
+              fromWarehouse: inv.warehouse || DEFAULT_WAREHOUSE,
+              toWarehouse: "Taller",
+              quantity: move,
+              note: `Enviado a taller desde formulario: ${itemName}${data.issue ? ` · ${data.issue}` : ""}`,
+              userId: actorId,
+            },
+          })
+          .catch(() => {});
+      }
+    }
+
     if (status === "DEVUELTO_A_BODEGA") {
       const result = await returnWorkshopToBodega({
         workshopItemId: ticket.id,
