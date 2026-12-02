@@ -833,14 +833,14 @@ export default function TallerPage() {
             </div>
           </div>
           <ol className="list-decimal ml-4 space-y-1 text-xs text-gray-600">
-            <li>Abrí la hoja de taller → <b>Extensiones → Apps Script</b>.</li>
-            <li>Pegá <b>Code.gs</b> y <b>Formulario.html</b> del paquete <b>Taller-AppScript</b>.</li>
-            <li>Reemplazá <b>API_URL</b> y <b>API_KEY</b> con los datos de arriba.</li>
-            <li>Guardá, recargá la hoja y usá el menú <b>Taller → Abrir formulario</b>.</li>
-            <li>Para celular: <b>Implementar → Nueva implementación → Aplicación web</b>.</li>
+            <li>Abrí el enlace <b>Formulario en el celular</b> con la cuenta <b>totalappgt@gmail.com</b>.</li>
+            <li>La primera vez autorizá los permisos de Google.</li>
+            <li>En el celular: menú del navegador → <b>Agregar a pantalla de inicio</b>.</li>
+            <li>También podés abrirlo desde la hoja: menú <b>Taller → Abrir formulario</b>.</li>
+            <li>Para cambios: <b>clasp push</b> + <b>clasp deploy</b> desde <b>Taller-AppScript</b>.</li>
           </ol>
           <p className="text-[11px] text-gray-500">
-            El paquete está en <code>C:\Users\Dany\Documents\A Live Productions\Taller-AppScript</code>.
+            Proyecto Apps Script: <code>1nr5mS4MRw1pGqVFHPMe1xKpUHtLnIyJw1LfJPX6Xt5La9FM6fz5drIoS</code>
           </p>
           <div className="flex justify-end">
             <Button onClick={() => setShowFormInfo(false)}>Cerrar</Button>
