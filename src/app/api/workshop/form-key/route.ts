@@ -17,6 +17,8 @@ export async function GET(request: NextRequest) {
       data: {
         key: WORKSHOP_FORM_KEY,
         endpoint: `${origin}${WORKSHOP_FORM_ENDPOINT}`,
+        webAppUrl:
+          "https://script.google.com/macros/s/AKfycbxrXRqECoDIpga6e6hnUJ5MNyys2PqSSpw1eiambDNH6xg-VrQhPa9dHHnYuIpgl0oMoA/exec",
       },
     });
   } catch (error) {

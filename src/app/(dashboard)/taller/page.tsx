@@ -806,6 +806,18 @@ export default function TallerPage() {
               <code className="block text-xs break-all">{formInfo?.endpoint || "Cargando..."}</code>
             </div>
             <div>
+              <p className="text-[11px] uppercase tracking-wide text-gray-400">Formulario en el celular</p>
+              <code className="block text-xs break-all">{formInfo?.webAppUrl || "..."}</code>
+              {formInfo?.webAppUrl && (
+                <button
+                  onClick={() => window.open(formInfo.webAppUrl, "_blank")}
+                  className="text-xs text-blue-600 hover:underline"
+                >
+                  Abrir formulario
+                </button>
+              )}
+            </div>
+            <div>
               <p className="text-[11px] uppercase tracking-wide text-gray-400">Clave del formulario</p>
               <div className="flex items-center gap-2">
                 <code className="block text-xs">{formInfo?.key || "..."}</code>
@@ -822,13 +834,13 @@ export default function TallerPage() {
           </div>
           <ol className="list-decimal ml-4 space-y-1 text-xs text-gray-600">
             <li>Abrí la hoja de taller → <b>Extensiones → Apps Script</b>.</li>
-            <li>Pegá <b>Code.gs</b> y <b>Formulario.html</b> del paquete <b>Taller-AppsScript</b>.</li>
+            <li>Pegá <b>Code.gs</b> y <b>Formulario.html</b> del paquete <b>Taller-AppScript</b>.</li>
             <li>Reemplazá <b>API_URL</b> y <b>API_KEY</b> con los datos de arriba.</li>
             <li>Guardá, recargá la hoja y usá el menú <b>Taller → Abrir formulario</b>.</li>
             <li>Para celular: <b>Implementar → Nueva implementación → Aplicación web</b>.</li>
           </ol>
           <p className="text-[11px] text-gray-500">
-            El paquete está en <code>C:\Users\Dany\Documents\A Live Productions\Taller-AppsScript</code>.
+            El paquete está en <code>C:\Users\Dany\Documents\A Live Productions\Taller-AppScript</code>.
           </p>
           <div className="flex justify-end">
             <Button onClick={() => setShowFormInfo(false)}>Cerrar</Button>
