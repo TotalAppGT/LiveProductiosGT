@@ -25,6 +25,17 @@ function parseSheetDate(value: unknown): Date | null {
   const text = String(value ?? "").trim();
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return new Date(`${text}T12:00:00-06:00`);
+  if (/^\d{5}(\.\d+)?$/.test(text)) {
+    const serial = Number(text);
+    const ms = Math.round((serial - 25569) * 86400000);
+    const d = new Date(ms);
+    if (!isNaN(d.getTime())) {
+      const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
+        d.getUTCDate()
+      ).padStart(2, "0")}`;
+      return new Date(`${iso}T12:00:00-06:00`);
+    }
+  }
   const dmy = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmy) {
     const d = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
