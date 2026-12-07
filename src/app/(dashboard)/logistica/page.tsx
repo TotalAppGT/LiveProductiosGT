@@ -110,6 +110,8 @@ export default function LogisticaPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<any>(null);
+  const [luna, setLuna] = useState<any>(null);
+  const [lunaLoading, setLunaLoading] = useState(false);
 
   const canView = user?.role === "ADMIN" || user?.role === "DUENO" || user?.role === "JEFE";
 
@@ -133,6 +135,28 @@ export default function LogisticaPage() {
   useEffect(() => {
     fetchWeek();
   }, [fetchWeek]);
+
+  useEffect(() => {
+    setLuna(null);
+  }, [weekStart]);
+
+  async function analizarConLuna() {
+    setLunaLoading(true);
+    try {
+      const res = await fetch("/api/logistics/suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ from: weekStart }),
+      });
+      const json = await res.json();
+      if (json.success) setLuna(json.data);
+      else toast.error(json.error || "Luna no pudo analizar la semana");
+    } catch {
+      toast.error("Luna no pudo analizar la semana");
+    } finally {
+      setLunaLoading(false);
+    }
+  }
 
   const orders: any[] = data?.orders || [];
   const staff: any[] = data?.staff || [];
@@ -278,6 +302,62 @@ export default function LogisticaPage() {
           </div>
 
           <div className="space-y-3 print:hidden">
+            <Card className="p-4 border-violet-200 bg-violet-50/40">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-violet-600" /> Luna pregunta y sugiere
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Revisa horarios, pilotos, vehículos y choques. Tocá una sugerencia para abrir el cuadro.
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={analizarConLuna} isLoading={lunaLoading}>
+                  Analizar
+                </Button>
+              </div>
+              {luna ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-xs text-gray-700">{luna.summary}</p>
+                  {(luna.suggestions || []).map((s: any, i: number) => {
+                    const color =
+                      s.priority === "alta"
+                        ? "border-red-200 bg-red-50"
+                        : s.priority === "baja"
+                        ? "border-slate-200 bg-slate-50"
+                        : "border-amber-200 bg-amber-50";
+                    return (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          if (!s.orderNumber) return;
+                          const o = orders.find((x: any) => x.orderNumber === s.orderNumber);
+                          if (o) setEditing(o);
+                        }}
+                        className={`w-full text-left rounded-lg border px-2.5 py-2 text-xs hover:brightness-[0.98] ${color}`}
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
+                          {s.priority}
+                        </span>
+                        <span className="block font-medium text-gray-800 mt-0.5">{s.question}</span>
+                        {s.detail && <span className="block text-gray-600 mt-0.5">{s.detail}</span>}
+                        {s.orderNumber && (
+                          <span className="inline-block text-blue-600 mt-1">Abrir #{s.orderNumber} →</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {(luna.suggestions || []).length === 0 && (
+                    <p className="text-xs text-emerald-700">Sin riesgos detectados. Confirmá el plan y avisá a los pilotos.</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500 mt-3">
+                  Tocá “Analizar” para que Luna revise la semana y te haga preguntas concretas.
+                </p>
+              )}
+            </Card>
+
             <Card className="p-4">
               <h3 className="font-semibold flex items-center gap-2 mb-1">
                 <HelpCircle className="w-4 h-4 text-amber-500" /> Preguntas y pendientes
