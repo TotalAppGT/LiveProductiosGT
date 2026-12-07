@@ -368,7 +368,8 @@ export async function askAI(
       }
 
       const response = await client.chat.completions.create(
-        baseParams as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+        baseParams as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+        { timeout: 15000 }
       );
 
       const content = response.choices[0]?.message?.content || "";
