@@ -23,6 +23,7 @@ export async function POST(request: NextRequest) {
     let mode = "append";
     let zeroMissing = true;
     let preserveQuantities = false;
+    let syncWorkshop = false;
     let items: ParsedInventoryItem[] = [];
 
     if (contentType.includes("multipart/form-data")) {
@@ -43,6 +44,7 @@ export async function POST(request: NextRequest) {
       zeroMissing = body.zeroMissing !== false;
       if (body.source === "google") {
         preserveQuantities = body.preserveQuantities !== false;
+        syncWorkshop = body.syncWorkshop === true;
         const sheetId = String(body.sheetId || INVENTORY_SHEET_ID);
         const gid = String(body.gid || INVENTORY_GID);
         const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
@@ -132,6 +134,8 @@ export async function POST(request: NextRequest) {
                   repairQty: d.repairQty,
                   repairResponsible: d.repairResponsible,
                   lostQty: d.lostQty,
+                  status: "DISPONIBLE",
+                  location: "Bodega Cristo Rey",
                   ...(d.section ? { section: d.section } : {}),
                   ...(d.category ? { category: d.category } : {}),
                   lastCheckedAt: new Date(),
@@ -160,7 +164,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (!preserveQuantities) {
+      if (syncWorkshop) {
       // Reflejar la columna H en el módulo de Taller: crea/actualiza un
       // ticket por ítem, asignado a Jose Marroquin, y cierra los que ya no
       // están en taller según la hoja.

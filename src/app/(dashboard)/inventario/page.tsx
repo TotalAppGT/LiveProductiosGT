@@ -304,12 +304,13 @@ export default function InventarioPage() {
   }
 
   async function syncInventory() {
+    if (!confirm("Esto actualizará cantidades, taller y perdidos desde la hoja y sobrescribirá los ajustes del sistema. ¿Continuar?")) return;
     setSyncing(true);
     try {
       const res = await fetch("/api/inventory/import", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: true, preserveQuantities: true }),
+        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: true, preserveQuantities: false }),
       });
       const json = await res.json();
       if (json.success) {
@@ -1199,7 +1200,7 @@ export default function InventarioPage() {
           </p>
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
             <p className="text-xs text-blue-800 dark:text-blue-200 mb-2">
-              O sincronizá el catálogo desde la hoja fija <b>INVENTARIO DISPONIBLE</b>: agrega ítems nuevos y actualiza secciones. Las <b>cantidades, el taller y los perdidos se manejan en el sistema</b> y no se sobrescriben.
+              O sincronizá desde la hoja fija <b>INVENTARIO DISPONIBLE</b>: actualiza <b>cantidades, taller y perdidos</b>, crea ítems nuevos y pone en 0 los que ya no están. Esto sobrescribe los ajustes hechos en el sistema.
             </p>
             <Button size="sm" onClick={syncInventory} isLoading={syncing}>Sincronizar ahora</Button>
           </div>
