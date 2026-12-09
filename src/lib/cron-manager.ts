@@ -120,24 +120,7 @@ async function morningBriefing() {
 
   const users = await getActiveUsersWithWhatsApp();
 
-  // 🧠 Proyección logística (se calcula una vez): próximos cuadros con faltantes.
-  let logisticsProjection = "";
-  try {
-    const { getUpcomingCuadroInsights } = await import("@/lib/logistics-insights");
-    const insights = await getUpcomingCuadroInsights(14);
-    const withMissing = insights.filter((c) => c.missingCount > 0);
-    if (withMissing.length > 0) {
-      logisticsProjection = `🧠 *PROYECCIÓN DE CUADROS (faltantes)*\n${withMissing.slice(0, 6).map((c) => {
-        const f = c.eventDate
-          ? new Date(c.eventDate).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", weekday: "short", day: "numeric", month: "short" })
-          : "s/f";
-        const det = c.missing.slice(0, 3).map((m) => m.name).join(", ");
-        return `• ${f} — *${c.eventName}*: ${c.missingCount} por cubrir (${det}${c.missing.length > 3 ? "…" : ""})`;
-      }).join("\n")}`;
-    }
-  } catch (err) {
-    console.error("[Cron] Error proyección logística:", err);
-  }
+  // 🧠 Proyección logística eliminada: no se envía a nadie.
 
   for (const user of users) {
     try {
@@ -278,9 +261,6 @@ async function morningBriefing() {
       const adminPieces: string[] = [];
       if (purchasesLines) adminPieces.push(purchasesLines.trim());
       if (cobrosLines) adminPieces.push(cobrosLines.trim());
-      if (logisticsProjection && (user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE")) {
-        adminPieces.push(logisticsProjection);
-      }
       const msg3 = adminPieces.length > 0 ? `💼 *ADMINISTRACIÓN DEL DÍA*\n\n${adminPieces.join("\n\n")}` : "";
 
       const to = user.whatsappNumber || user.phone;
@@ -769,26 +749,7 @@ async function scheduledTaskMessage(hour: number) {
   const endOfToday = gtEndOfToday();
   const todayLabel = startOfToday.toLocaleDateString("es-GT", { timeZone: "America/Guatemala", weekday: "long", day: "numeric", month: "short" });
 
-  // 🧠 Proyección logística (solo en el mensaje de la mañana, admins)
-  let logisticsProjection = "";
-  if (hour === 7) {
-    try {
-      const { getUpcomingCuadroInsights } = await import("@/lib/logistics-insights");
-      const insights = await getUpcomingCuadroInsights(14);
-      const withMissing = insights.filter((c) => c.missingCount > 0);
-      if (withMissing.length > 0) {
-        logisticsProjection = `🧠 *PROYECCIÓN DE CUADROS*\n${withMissing.slice(0, 6).map((c) => {
-          const f = c.eventDate
-            ? new Date(c.eventDate).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", weekday: "short", day: "numeric", month: "short" })
-            : "s/f";
-          const det = c.missing.slice(0, 3).map((m) => m.name).join(", ");
-          return `• ${f} — *${c.eventName}*: ${c.missingCount} por cubrir (${det}${c.missing.length > 3 ? "…" : ""})`;
-        }).join("\n")}`;
-      }
-    } catch (err) {
-      console.error("[Cron] Error proyección logística:", err);
-    }
-  }
+  // 🧠 Proyección logística eliminada: no se envía a nadie.
 
   const { formatTasksByModule } = await import("@/lib/task-view");
   const { saveTaskView } = await import("@/lib/pending-view");
@@ -853,7 +814,6 @@ async function scheduledTaskMessage(hour: number) {
       if (remindersBlock) blocks.push(remindersBlock);
       if (purchasesBlock) blocks.push(purchasesBlock);
       if (cobrosBlock) blocks.push(cobrosBlock);
-      if (logisticsProjection && isAdmin(user.role)) blocks.push(logisticsProjection);
 
       const greeting = `Luna 🌙 · Hola, ${user.name.split(" ")[0]}`;
       const msg = `${greeting}\n📋 *TAREAS — ${todayLabel}*\n\n${blocks.join("\n\n")}\n\n_Acciones: *hecho N* · *proceso N* · *posponer N* · *tareas* para ver todo._`;
