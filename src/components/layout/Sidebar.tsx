@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
@@ -17,6 +18,7 @@ import {
   ClipboardList,
   Shield,
   LogOut,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   X,
@@ -52,180 +54,78 @@ interface NavItem {
   beta?: boolean;
 }
 
-const navItems: NavItem[] = [
+interface NavGroup {
+  label: string;
+  hint?: string;
+  items: NavItem[];
+  collapsedByDefault?: boolean;
+}
+
+const navGroups: NavGroup[] = [
   {
-    label: "Dashboard",
-    href: "/dashboard",
-    icon: LayoutDashboard,
+    label: "Inicio",
+    items: [
+    { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    ],
   },
   {
-    label: "Tareas",
-    href: "/tareas",
-    icon: CheckSquare,
+    label: "Programas",
+    hint: "Cotizador · Equipos · Luxury",
+    items: [
+    { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true },
+    { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true },
+    { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true },
+    ],
   },
   {
-    label: "Cumplimiento",
-    href: "/cumplimiento",
-    icon: ClipboardCheck,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Notas",
-    href: "/notas",
-    icon: NotebookPen,
-  },
-  {
-    label: "Ocupación",
-    href: "/ocupacion",
-    icon: TrendingUp,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Monitoreo",
-    href: "/monitoreo",
-    icon: Activity,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Bitácora",
-    href: "/bitacora",
-    icon: BookOpen,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Eventos",
-    href: "/eventos",
-    icon: Calendar,
-  },
-  {
-    label: "Operaciones",
-    href: "/operaciones",
-    icon: CalendarClock,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Logística",
-    href: "/logistica",
-    icon: Route,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Cotizador",
-    href: "/sistema/cotizador",
-    icon: Calculator,
-    beta: true,
-  },
-  {
-    label: "Requerimiento de equipos",
-    href: "/sistema/requerimiento-equipo",
-    icon: ClipboardList,
-    beta: true,
-  },
-  {
-    label: "Luxury Travel",
-    href: "/sistema/luxury",
-    icon: Crown,
-    beta: true,
-  },
-  {
-    label: "Ciclo de Eventos",
-    href: "/ciclo-eventos",
-    icon: CalendarClock,
+    label: "Operación",
+    items: [
+    { label: "Tareas", href: "/tareas", icon: CheckSquare },
+    { label: "Eventos", href: "/eventos", icon: Calendar },
+    { label: "Operaciones", href: "/operaciones", icon: CalendarClock, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Ciclo de Eventos", href: "/ciclo-eventos", icon: CalendarClock },
+    { label: "Cuadros", href: "/pedidos", icon: ClipboardList },
+    { label: "Logística", href: "/logistica", icon: Route, roles: ["DUENO", "ADMIN", "JEFE"] },
+    ],
   },
   {
     label: "Inventario",
-    href: "/inventario",
-    icon: Package,
+    items: [
+    { label: "Inventario", href: "/inventario", icon: Package },
+    { label: "Taller", href: "/taller", icon: Wrench },
+    { label: "Vehículos", href: "/vehiculos", icon: Truck },
+    { label: "Uso de Vehículos", href: "/bitacora-vehiculos", icon: Car },
+    ],
   },
   {
-    label: "Cuadros",
-    href: "/pedidos",
-    icon: ClipboardList,
+    label: "Administración",
+    items: [
+    { label: "Cobros", href: "/cobros", icon: DollarSign },
+    { label: "Compras", href: "/compras", icon: ShoppingCart },
+    { label: "Cargos internos", href: "/cargos", icon: Receipt, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Personal", href: "/personal", icon: Users },
+    { label: "Asistencia", href: "/asistencia", icon: UserCheck, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Préstamos", href: "/prestamos", icon: ArrowRightLeft },
+    { label: "Aprobaciones", href: "/aprobaciones", icon: ClipboardCheck, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Reportes", href: "/reportes", icon: FolderOpen },
+    ],
   },
   {
-    label: "Mapa",
-    href: "/mapa",
-    icon: MapPin,
-  },
-  {
-    label: "Asistencia",
-    href: "/asistencia",
-    icon: UserCheck,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Personal",
-    href: "/personal",
-    icon: Users,
-  },
-  {
-    label: "Cobros",
-    href: "/cobros",
-    icon: DollarSign,
-  },
-  {
-    label: "Compras",
-    href: "/compras",
-    icon: ShoppingCart,
-  },
-  {
-    label: "Cargos internos",
-    href: "/cargos",
-    icon: Receipt,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Vehículos",
-    href: "/vehiculos",
-    icon: Truck,
-  },
-  {
-    label: "Uso de Vehículos",
-    href: "/bitacora-vehiculos",
-    icon: Car,
-  },
-  {
-    label: "Taller",
-    href: "/taller",
-    icon: Wrench,
-  },
-  {
-    label: "Préstamos",
-    href: "/prestamos",
-    icon: ArrowRightLeft,
-  },
-  {
-    label: "Aprobaciones",
-    href: "/aprobaciones",
-    icon: ClipboardCheck,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Bitácora inventario",
-    href: "/bitacora-inventario",
-    icon: BookOpen,
-  },
-  {
-    label: "Seguimiento",
-    href: "/seguimiento",
-    icon: Eye,
-  },
-  {
-    label: "Notificaciones",
-    href: "/notificaciones",
-    icon: Bell,
-    roles: ["DUENO", "ADMIN", "JEFE"],
-  },
-  {
-    label: "Reportes",
-    href: "/reportes",
-    icon: FolderOpen,
-  },
-  {
-    label: "Admin",
-    href: "/admin",
-    icon: Shield,
-    roles: ["DUENO", "ADMIN"],
+    label: "Control",
+    hint: "Cumplimiento · actividad · sistema",
+    collapsedByDefault: true,
+    items: [
+    { label: "Cumplimiento", href: "/cumplimiento", icon: ClipboardCheck, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Ocupación", href: "/ocupacion", icon: TrendingUp, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Monitoreo", href: "/monitoreo", icon: Activity, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Seguimiento", href: "/seguimiento", icon: Eye },
+    { label: "Bitácora", href: "/bitacora", icon: BookOpen, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Bitácora inventario", href: "/bitacora-inventario", icon: BookOpen },
+    { label: "Notas", href: "/notas", icon: NotebookPen },
+    { label: "Mapa", href: "/mapa", icon: MapPin },
+    { label: "Notificaciones", href: "/notificaciones", icon: Bell, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Admin", href: "/admin", icon: Shield, roles: ["DUENO", "ADMIN"] },
+    ],
   },
 ];
 
@@ -236,7 +136,11 @@ function Sidebar() {
     useApp();
   const { user, logout } = useAuth();
 
-  const filteredItems = navItems.filter((item) => {
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(navGroups.map((g) => [g.label, !g.collapsedByDefault]))
+  );
+
+  const canSee = (item: NavItem) => {
     if (item.roles && (!user || !item.roles.includes(user.role))) return false;
     // Los módulos en integración se muestran a todos; la página controla el acceso.
     if (item.beta) return true;
@@ -248,7 +152,7 @@ function Sidebar() {
       if (!allowed.includes(moduleKey)) return false;
     }
     return true;
-  });
+  };
 
   function handleNavigate(href: string) {
     router.push(href);
@@ -260,6 +164,39 @@ function Sidebar() {
   const isActive = (href: string) => {
     if (href === "/dashboard") return pathname === "/dashboard";
     return pathname.startsWith(href);
+  };
+
+  const renderItem = (item: NavItem) => {
+    const Icon = item.icon;
+    const active = isActive(item.href);
+    return (
+      <li key={item.href}>
+        <button
+          onClick={() => handleNavigate(item.href)}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px]",
+            active
+              ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400"
+              : "text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-200",
+            sidebarCollapsed && "justify-center px-2"
+          )}
+          title={sidebarCollapsed ? item.label : undefined}
+        >
+          <Icon
+            className={cn(
+              "h-5 w-5 flex-shrink-0",
+              active && "text-blue-600 dark:text-blue-400"
+            )}
+          />
+          {!sidebarCollapsed && <span className="flex-1 text-left">{item.label}</span>}
+          {!sidebarCollapsed && item.beta && (
+            <span className="ml-auto rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+              BETA
+            </span>
+          )}
+        </button>
+      </li>
+    );
   };
 
   if (isMobile && sidebarCollapsed) return null;
@@ -313,40 +250,39 @@ function Sidebar() {
         </div>
 
         <nav className="flex-1 overflow-y-auto py-4 px-3">
-          <ul className="space-y-1">
-            {filteredItems.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(item.href);
-              return (
-                <li key={item.href}>
-                  <button
-                    onClick={() => handleNavigate(item.href)}
-                    className={cn(
-                      "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px]",
-                      active
-                        ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400"
-                        : "text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-200",
-                      sidebarCollapsed && "justify-center px-2"
-                    )}
-                    title={sidebarCollapsed ? item.label : undefined}
-                  >
-                    <Icon
-                      className={cn(
-                        "h-5 w-5 flex-shrink-0",
-                        active && "text-blue-600 dark:text-blue-400"
-                      )}
-                    />
-                    {!sidebarCollapsed && <span className="flex-1 text-left">{item.label}</span>}
-                    {!sidebarCollapsed && item.beta && (
-                      <span className="ml-auto rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
-                        BETA
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {sidebarCollapsed ? (
+            <ul className="space-y-1">
+              {navGroups.flatMap((g) => g.items).filter(canSee).map(renderItem)}
+            </ul>
+          ) : (
+            <div className="space-y-3">
+              {navGroups.map((group) => {
+                const items = group.items.filter(canSee);
+                if (items.length === 0) return null;
+                const open = openGroups[group.label] !== false;
+                return (
+                  <div key={group.label}>
+                    <button
+                      onClick={() =>
+                        setOpenGroups((prev) => ({ ...prev, [group.label]: !open }))
+                      }
+                      className="flex w-full items-center justify-between rounded-md px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                      title={group.hint}
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown
+                        className={cn(
+                          "h-3.5 w-3.5 transition-transform",
+                          !open && "-rotate-90"
+                        )}
+                      />
+                    </button>
+                    {open && <ul className="mt-0.5 space-y-1">{items.map(renderItem)}</ul>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </nav>
 
         <div className="border-t border-gray-200 dark:border-gray-800 p-3">
