@@ -62,31 +62,18 @@ const fmtDate = (d: Date | null) =>
   d ? new Date(d).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", weekday: "short", day: "numeric", month: "short" }) : "s/f";
 
 // Texto de proyección para LUNA (briefing y respuestas).
-export async function buildLogisticsSummary(days = 14): Promise<string> {
-  const [insights, health] = await Promise.all([getUpcomingCuadroInsights(days), getInventoryHealth()]);
+// Resumen de inventario para LUNA (sin proyección de cuadros).
+export async function buildLogisticsSummary(): Promise<string> {
+  const health = await getInventoryHealth();
   const lines: string[] = [];
 
-  if (insights.length === 0) {
-    lines.push(`Sin cuadros con fecha en los próximos ${days} días.`);
-  } else {
-    lines.push(`📦 *Proyección de eventos (${insights.length})*`);
-    for (const c of insights) {
-      if (c.missingCount === 0) {
-        lines.push(`• ${fmtDate(c.eventDate)} — *${c.eventName}*: ✅ alcanza`);
-      } else {
-        const det = c.missing.map((m) => `${m.name} (faltan ${m.shortfall}${m.reusable ? ", ♻️ reutilizable" : ", comprar/alquilar"})`).join("; ");
-        lines.push(`• ${fmtDate(c.eventDate)} — *${c.eventName}*: ⚠️ faltan ${c.missingCount} → ${det}`);
-      }
-    }
-  }
-
   if (health.repair.length || health.damaged.length || health.lost.length) {
-    lines.push(`\n🔧 *Inventario en problema:* ${health.repair.length} en reparación, ${health.damaged.length} dañados, ${health.lost.length} perdidos.`);
+    lines.push(`🔧 *Inventario en problema:* ${health.repair.length} en reparación, ${health.damaged.length} dañados, ${health.lost.length} perdidos.`);
   }
   if (health.zero.length) {
     lines.push(`🛒 *Por comprar (0 unidades):* ${health.zero.map((z) => z.name).join(", ")}.`);
   }
-  return lines.join("\n");
+  return lines.join("\n") || "Sin novedades de inventario.";
 }
 
 // Stock resumido por bodega.
@@ -117,13 +104,13 @@ export async function buildMovementsSummary(limit = 12): Promise<string> {
 }
 
 // Sugerencias proactivas de LUNA: logística/cuadros + descripciones + bodegas.
-export async function buildLunaSuggestions(days = 14): Promise<string> {
+export async function buildLunaSuggestions(): Promise<string> {
   const [logi, dup, wh] = await Promise.all([
-    buildLogisticsSummary(days),
+    buildLogisticsSummary(),
     buildDuplicatesSummary(),
     buildWarehouseSummary(),
   ]);
-  return `🌙 *Sugerencias de LUNA (proyección ${days} días)*\n\n${logi}\n\n${dup}\n\n${wh}\n\n_Recomendaciones: revisá los faltantes para comprar/alquilar o reutilizar (trasiego); unificá las descripciones duplicadas; y transferí equipo entre bodegas para optimizar._`;
+  return `🧠 *Sugerencias de LUNA*\n\n${logi}\n\n${dup}\n\n${wh}\n\n_Recomendaciones: revisá el inventario en problema, unificá descripciones duplicadas y transferí equipo entre bodegas para optimizar._`;
 }
 
 export async function buildDuplicatesSummary(): Promise<string> {

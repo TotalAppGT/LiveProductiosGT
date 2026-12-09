@@ -2289,8 +2289,8 @@ async function handleCommand(
     if (!isAdmin) return "La logística de cuadros está disponible para dueños, administradores y jefes.";
     const { buildLogisticsSummary } = await import("@/lib/logistics-insights");
     const days = 14;
-    const summary = await buildLogisticsSummary(days);
-    return `🧠 *Logística y proyección (${days} días)*\n\n${summary}\n\n_Consultá un evento: "evento <nombre>"_`;
+    const summary = await buildLogisticsSummary();
+    return `🧠 *Logística*\n\n${summary}\n\n_Consultá un evento: "evento <nombre>"_`;
   }
 
   if (cmd.startsWith("evento ") || cmd.startsWith("cuadro ")) {
@@ -2347,7 +2347,7 @@ async function handleCommand(
     const isAdmin = user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE";
     if (!isAdmin) return "Las sugerencias están disponibles para dueños, administradores y jefes.";
     const { buildLunaSuggestions } = await import("@/lib/logistics-insights");
-    return await buildLunaSuggestions(14);
+    return await buildLunaSuggestions();
   }
 
   if (cmd === "inventario" || cmd.startsWith("inventario ")) {

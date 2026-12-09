@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Calendar,
   CalendarClock,
+  Calculator,
   ClipboardCheck,
   Package,
   Users,
@@ -48,6 +49,7 @@ interface NavItem {
   href: string;
   icon: typeof LayoutDashboard;
   roles?: UserRole[];
+  beta?: boolean;
 }
 
 const navItems: NavItem[] = [
@@ -106,6 +108,24 @@ const navItems: NavItem[] = [
     href: "/logistica",
     icon: Route,
     roles: ["DUENO", "ADMIN", "JEFE"],
+  },
+  {
+    label: "Cotizador",
+    href: "/sistema/cotizador",
+    icon: Calculator,
+    beta: true,
+  },
+  {
+    label: "Requerimiento de equipos",
+    href: "/sistema/requerimiento-equipo",
+    icon: ClipboardList,
+    beta: true,
+  },
+  {
+    label: "Luxury Travel",
+    href: "/sistema/luxury",
+    icon: Crown,
+    beta: true,
   },
   {
     label: "Ciclo de Eventos",
@@ -218,6 +238,8 @@ function Sidebar() {
 
   const filteredItems = navItems.filter((item) => {
     if (item.roles && (!user || !item.roles.includes(user.role))) return false;
+    // Los módulos en integración se muestran a todos; la página controla el acceso.
+    if (item.beta) return true;
     // Filtro por módulos de acceso (solo si el usuario tiene módulos definidos)
     const userModules = (user as any)?.modules;
     if (userModules && userModules.trim() !== "") {
@@ -314,7 +336,12 @@ function Sidebar() {
                         active && "text-blue-600 dark:text-blue-400"
                       )}
                     />
-                    {!sidebarCollapsed && <span>{item.label}</span>}
+                    {!sidebarCollapsed && <span className="flex-1 text-left">{item.label}</span>}
+                    {!sidebarCollapsed && item.beta && (
+                      <span className="ml-auto rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+                        BETA
+                      </span>
+                    )}
                   </button>
                 </li>
               );
