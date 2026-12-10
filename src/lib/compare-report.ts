@@ -51,7 +51,11 @@ function buildHierarchy(header: Row, entries: HierarchyEntry[]): { rows: Row[]; 
     for (const [section, sectionGroup] of [...serviceGroup.sections.entries()].sort((a, b) => a[1].order - b[1].order || a[0].localeCompare(b[0]))) {
       sections.push(body.length + 1);
       body.push([`  ${section}`]);
-      for (const [subsection, sub] of [...sectionGroup.subs.entries()].sort((a, b) => a[1].order - b[1].order || a[0].localeCompare(b[0]))) {
+      for (const [subsection, sub] of [...sectionGroup.subs.entries()].sort((a, b) =>
+        // Los ítems propios de la sección (sin subsección) van primero, para
+        // que no queden visualmente colgados de la última subsección impresa.
+        a[0] === "" ? -1 : b[0] === "" ? 1 : a[1].order - b[1].order || a[0].localeCompare(b[0])
+      )) {
         if (subsection) {
           sections.push(body.length + 1);
           body.push([`    ${subsection}`]);
