@@ -268,6 +268,8 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
     targetSubsection: string;
     sourceOrder: number | null;
     targetOrder: number | null;
+    sourceMetaSet: boolean;
+    targetMetaSet: boolean;
   };
   const map = new Map<string, Group>();
   let groupOrder = 0;
@@ -292,21 +294,29 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
           targetSubsection: "",
           sourceOrder: null,
           targetOrder: null,
+          sourceMetaSet: false,
+          targetMetaSet: false,
         };
         map.set(key, g);
       }
       g[which] += Number(it.quantity) || 0;
       if (which === "source") {
-        if (!g.sourceService) g.sourceService = it.service || "";
-        if (!g.sourceSection) g.sourceSection = it.section || "";
-        if (!g.sourceSubsection) g.sourceSubsection = it.subsection || "";
-        // Posición real dentro del cuadro de origen (no la posición del grupo
-        // en el mapa, que mezcla origen y destino y desordena los reportes).
+        // La primera aparición define servicio/sección/subsección del cuadro.
+        // Un ítem repetido en otra subsección no debe reubicar el grupo.
+        if (!g.sourceMetaSet) {
+          g.sourceMetaSet = true;
+          g.sourceService = it.service || "";
+          g.sourceSection = it.section || "";
+          g.sourceSubsection = it.subsection || "";
+        }
         if (g.sourceOrder === null) g.sourceOrder = index;
       } else {
-        if (!g.targetService) g.targetService = it.service || "";
-        if (!g.targetSection) g.targetSection = it.section || "";
-        if (!g.targetSubsection) g.targetSubsection = it.subsection || "";
+        if (!g.targetMetaSet) {
+          g.targetMetaSet = true;
+          g.targetService = it.service || "";
+          g.targetSection = it.section || "";
+          g.targetSubsection = it.subsection || "";
+        }
         if (g.targetOrder === null) g.targetOrder = index;
       }
       index++;
