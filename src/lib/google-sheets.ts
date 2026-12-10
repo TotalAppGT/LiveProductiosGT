@@ -372,8 +372,33 @@ export async function writeComparisonToSheet(
 
   const tabs = buildReportTabs(data);
 
-  if (existing.length < tabs.length) {
-    const requests = tabs.slice(existing.length).map((t) => ({ addSheet: { properties: { title: t.name } } }));
+  // Renombrar en dos fases: primero a nombres temporales únicos y luego a los
+  // definitivos. Si se renombra directo, Google rechaza el lote cuando el
+  // nombre nuevo ya existe en otra pestaña (p. ej. "Estuardo" al pasar de un
+  // cuadro a otro) y el reporte queda con los títulos viejos.
+  if (existingProps.length > 0 && tabs.length > 0) {
+    const stamp = Date.now();
+    const tempRequests = existingProps.slice(0, tabs.length).map((p, i) => ({
+      updateSheetProperties: {
+        properties: { sheetId: p.sheetId, title: `__cmp_tmp_${stamp}_${i}` },
+        fields: "title",
+      },
+    }));
+    if (tempRequests.length > 0) {
+      const tempRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ requests: tempRequests }),
+      });
+      if (!tempRes.ok) {
+        const err = await tempRes.json().catch(() => ({}));
+        throw new Error(err?.error?.message || "sheet-temp-rename-failed");
+      }
+    }
+  }
+
+  if (existingProps.length < tabs.length) {
+    const requests = tabs.slice(existingProps.length).map((t) => ({ addSheet: { properties: { title: t.name } } }));
     const addRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
       method: "POST",
       headers: auth,
@@ -388,16 +413,20 @@ export async function writeComparisonToSheet(
   const renameRequests = tabs
     .map((t, i) => {
       const p = existingProps[i];
-      if (!p || p.title === t.name) return null;
+      if (!p) return null;
       return { updateSheetProperties: { properties: { sheetId: p.sheetId, title: t.name }, fields: "title" } };
     })
     .filter(Boolean);
   if (renameRequests.length > 0) {
-    await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+    const renameRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
       method: "POST",
       headers: auth,
       body: JSON.stringify({ requests: renameRequests }),
     });
+    if (!renameRes.ok) {
+      const err = await renameRes.json().catch(() => ({}));
+      throw new Error(err?.error?.message || "sheet-rename-failed");
+    }
   }
 
   const latestRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`, { headers: auth });
