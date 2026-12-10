@@ -103,6 +103,36 @@ const KNOWN_SUBSECTIONS = new Set([
   "case de pedestales de bateria",
 ]);
 
+// Familias de equipo que abren una sección propia aunque el título venga en
+// mayúsculas. Sin esta lista, "ILUMINACION" se tomaba como subsección de
+// "Audio" y sus equipos (Beam, Par LED...) quedaban colgados del audio en los
+// reportes. La comparación es contra el texto normalizado.
+const KNOWN_SECTIONS = new Set([
+  "audio",
+  "iluminacion",
+  "video",
+  "pantalla",
+  "pantallas",
+  "pantalla en modulos",
+  "pantallas en modulos",
+  "consola",
+  "estructuras",
+  "estructura",
+  "cables",
+  "cableado",
+  "case de cableado",
+  "herramientas",
+  "limpieza",
+  "seguridad",
+  "telefono",
+  "telefonia",
+  "maquina de humo",
+  "pedestales",
+  "instrumentos",
+  "extras",
+  "telas",
+]);
+
 // Títulos de grupo dentro de una sección (ej. "CABLES PARA PANTALLA").
 // Van en mayúsculas y no llevan números.
 function isTitleName(value: unknown): boolean {
@@ -265,7 +295,10 @@ export function parseWorkbookEvents(
           service = nb;
           section = "";
           subsection = "";
-        } else if (section && (isTitleName(nb) || KNOWN_SUBSECTIONS.has(norm(nb)))) {
+        } else if (KNOWN_SECTIONS.has(deaccent(norm(nb)))) {
+          section = nb;
+          subsection = "";
+        } else if (section && (isTitleName(nb) || KNOWN_SUBSECTIONS.has(deaccent(norm(nb))))) {
           subsection = nb;
         } else {
           section = nb;

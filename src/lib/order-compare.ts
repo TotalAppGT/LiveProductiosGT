@@ -37,6 +37,8 @@ export type CompareRow = {
   targetSection: string;
   targetSubsection: string;
   order: number;
+  sourceOrder: number;
+  targetOrder: number;
   sourceQty: number;
   targetQty: number;
   bodega: number;
@@ -264,10 +266,13 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
     targetService: string;
     targetSection: string;
     targetSubsection: string;
+    sourceOrder: number | null;
+    targetOrder: number | null;
   };
   const map = new Map<string, Group>();
   let groupOrder = 0;
   const add = (items: typeof source.items, which: "source" | "target") => {
+    let index = 0;
     for (const it of items) {
       const key = it.inventoryItemId || "n:" + norm(fixWords(it.name));
       let g = map.get(key);
@@ -285,6 +290,8 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
           targetService: "",
           targetSection: "",
           targetSubsection: "",
+          sourceOrder: null,
+          targetOrder: null,
         };
         map.set(key, g);
       }
@@ -293,11 +300,16 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
         if (!g.sourceService) g.sourceService = it.service || "";
         if (!g.sourceSection) g.sourceSection = it.section || "";
         if (!g.sourceSubsection) g.sourceSubsection = it.subsection || "";
+        // Posición real dentro del cuadro de origen (no la posición del grupo
+        // en el mapa, que mezcla origen y destino y desordena los reportes).
+        if (g.sourceOrder === null) g.sourceOrder = index;
       } else {
         if (!g.targetService) g.targetService = it.service || "";
         if (!g.targetSection) g.targetSection = it.section || "";
         if (!g.targetSubsection) g.targetSubsection = it.subsection || "";
+        if (g.targetOrder === null) g.targetOrder = index;
       }
+      index++;
     }
   };
   add(source.items, "source");
@@ -326,6 +338,8 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
       targetSection: g.targetSection,
       targetSubsection: g.targetSubsection,
       order: g.order,
+      sourceOrder: g.sourceOrder ?? g.order,
+      targetOrder: g.targetOrder ?? g.order,
       sourceQty: g.source,
       targetQty: g.target,
       bodega,

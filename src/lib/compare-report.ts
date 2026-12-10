@@ -550,7 +550,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       service: r.targetService,
       section: r.targetSection,
       subsection: r.targetSubsection,
-      order: r.order,
+      order: r.targetOrder,
     }))
   );
   const pairCamionH = buildHierarchy(
@@ -560,7 +560,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       service: r.targetService,
       section: r.targetSection,
       subsection: r.targetSubsection,
-      order: r.order,
+      order: r.targetOrder,
     }))
   );
   const pairFaltanteH = buildHierarchy(
@@ -570,7 +570,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       service: r.targetService,
       section: r.targetSection,
       subsection: r.targetSubsection,
-      order: r.order,
+      order: r.targetOrder,
     }))
   );
   const pairRegresaH = buildHierarchy(
@@ -580,7 +580,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       service: r.sourceService,
       section: r.sourceSection,
       subsection: r.sourceSubsection,
-      order: r.order,
+      order: r.sourceOrder,
     }))
   );
 
