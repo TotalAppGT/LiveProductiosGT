@@ -41,7 +41,17 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
   const [ssoReady, setSsoReady] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
 
-  const tester = useMemo(() => isIntegrationTester((user as any)?.email), [user]);
+  const tester = useMemo(() => {
+    const role = (user as any)?.role;
+    // Daniel sigue teniendo acceso por correo y, además, cualquier
+    // administrador/dueño/jefe puede entrar a los programas integrados.
+    return (
+      isIntegrationTester((user as any)?.email) ||
+      role === "DUENO" ||
+      role === "ADMIN" ||
+      role === "JEFE"
+    );
+  }, [user]);
 
   useEffect(() => {
     let cancelled = false;

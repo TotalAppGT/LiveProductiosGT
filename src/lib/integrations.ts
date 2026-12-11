@@ -15,9 +15,9 @@ export type IntegrationModuleKey = "cotizador" | "requerimiento" | "luxury";
 
 // Rutas same-origin servidas por el admin (proxy hacia el Cotizador).
 export const INTEGRATION_PATHS: Record<IntegrationModuleKey, string> = {
-  cotizador: "/cotizador/",
-  requerimiento: "/cotizador/#requerimiento-equipo",
-  luxury: "/luxury/",
+  cotizador: "/cotizador/index.html",
+  requerimiento: "/cotizador/index.html#requerimiento-equipo",
+  luxury: "/luxury/index.html",
 };
 
 export type IntegrationModule = {
