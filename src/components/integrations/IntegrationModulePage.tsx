@@ -20,7 +20,6 @@ import { Card } from "@/components/ui/Card";
 import {
   INTEGRATION_MODULES,
   INTEGRATION_PATHS,
-  isIntegrationTester,
   type IntegrationModule,
   type IntegrationModuleKey,
 } from "@/lib/integrations";
@@ -42,15 +41,8 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
   const [frameKey, setFrameKey] = useState(0);
 
   const tester = useMemo(() => {
-    const role = (user as any)?.role;
-    // Daniel sigue teniendo acceso por correo y, además, cualquier
-    // administrador/dueño/jefe puede entrar a los programas integrados.
-    return (
-      isIntegrationTester((user as any)?.email) ||
-      role === "DUENO" ||
-      role === "ADMIN" ||
-      role === "JEFE"
-    );
+    // Integración inicial abierta a todo el equipo con sesión en el admin.
+    return Boolean(user);
   }, [user]);
 
   useEffect(() => {
