@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import {
   INTEGRATION_MODULES,
+  INTEGRATION_PATHS,
   isIntegrationTester,
   type IntegrationModule,
   type IntegrationModuleKey,
@@ -31,24 +32,36 @@ const MODULE_ICON: Record<IntegrationModuleKey, typeof Crown> = {
 };
 
 export default function IntegrationModulePage({ moduleKey }: { moduleKey: IntegrationModuleKey }) {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const router = useRouter();
   const module = INTEGRATION_MODULES[moduleKey];
   const Icon = MODULE_ICON[moduleKey];
-  const [canEmbed, setCanEmbed] = useState(false);
+  const targetUrl = INTEGRATION_PATHS[moduleKey];
+  const embeddable = moduleKey !== "luxury";
+  const [ssoReady, setSsoReady] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
 
   const tester = useMemo(() => isIntegrationTester((user as any)?.email), [user]);
 
   useEffect(() => {
-    if (!module.embeddable) return;
-    try {
-      const target = new URL(module.url);
-      setCanEmbed(window.location.protocol === target.protocol);
-    } catch {
-      setCanEmbed(false);
+    let cancelled = false;
+    async function prepareSession() {
+      try {
+        await fetch("/api/integrations/cotizador/session", {
+          method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+      } catch {
+        // Si falla el SSO, el Cotizador muestra su login normal.
+      } finally {
+        if (!cancelled) setSsoReady(true);
+      }
     }
-  }, [module]);
+    prepareSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   if (!user) {
     return <div className="p-8 text-center text-gray-500">Cargando módulo…</div>;
@@ -77,12 +90,12 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
           <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
             <ArrowLeft className="h-4 w-4 mr-1" /> Volver
           </Button>
-          {canEmbed && (
+          {embeddable && ssoReady && (
             <Button variant="outline" size="sm" onClick={() => setFrameKey((k) => k + 1)}>
               <RefreshCw className="h-4 w-4 mr-1" /> Recargar
             </Button>
           )}
-          <Button size="sm" onClick={() => window.open(module.url, "_blank", "noopener,noreferrer")}>
+          <Button size="sm" onClick={() => window.open(targetUrl, "_blank", "noopener,noreferrer")}>
             <ExternalLink className="h-4 w-4 mr-1" /> Abrir en pestaña
           </Button>
         </div>
@@ -91,15 +104,15 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
       <div className="grid gap-3 md:grid-cols-3 mb-4">
         <PhaseCard
           number="1"
-          title="Acceso directo"
-          detail="El módulo original se abre desde el admin. Sin cambios en su lógica."
+          title="Acceso integrado"
+          detail="El Cotizador se sirve dentro del admin, bajo /cotizador."
           status="active"
         />
         <PhaseCard
           number="2"
-          title="SSO y menú unificado"
-          detail="Un solo login para admin, Cotizador y Luxury; menús integrados."
-          status="pending"
+          title="Sesión única"
+          detail="El admin deja lista la sesión y entrás sin otro login."
+          status="active"
         />
         <PhaseCard
           number="3"
@@ -109,19 +122,25 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
         />
       </div>
 
-      {canEmbed ? (
+      {embeddable ? (
         <Card className="overflow-hidden p-0">
           <div className="flex items-center justify-between gap-2 border-b bg-gray-50 px-4 py-2 text-xs text-gray-500">
-            <span>Vista integrada · si no carga, usá “Abrir en pestaña”.</span>
-            <span className="font-mono text-[10px] text-gray-400">{module.url}</span>
+            <span>Cotizador integrado · sesión del admin</span>
+            <span className="font-mono text-[10px] text-gray-400">{targetUrl}</span>
           </div>
-          <iframe
-            key={frameKey}
-            src={module.url}
-            title={module.title}
-            className="h-[70vh] w-full bg-white"
-            referrerPolicy="no-referrer-when-downgrade"
-          />
+          {ssoReady ? (
+            <iframe
+              key={frameKey}
+              src={targetUrl}
+              title={module.title}
+              className="h-[75vh] w-full bg-white"
+              referrerPolicy="no-referrer-when-downgrade"
+            />
+          ) : (
+            <div className="flex h-[75vh] items-center justify-center text-sm text-gray-500">
+              Preparando la sesión del Cotizador…
+            </div>
+          )}
         </Card>
       ) : (
         <Card className="p-6">
@@ -134,13 +153,13 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
                 <h2 className="font-semibold text-gray-900">Abrir módulo original</h2>
                 <p className="mt-1 max-w-2xl text-sm text-gray-500">
                   {module.key === "luxury"
-                    ? "Luxury Travel protege su pantalla para abrirse en pestaña. Al abrirla, usás su menú original."
-                    : "El Cotizador está en HTTP y este admin está en HTTPS, así que el navegador bloquea la vista incrustada. Se abre en una pestaña hasta que tenga HTTPS/SSO."}
+                    ? "Luxury Travel protege su pantalla para abrirse en pestaña. Al abrirla, usa la sesión del admin."
+                    : "El módulo se abre en una pestaña con la sesión del admin."}
                 </p>
-                <p className="mt-2 text-[11px] text-gray-400">{module.url}</p>
+                <p className="mt-2 text-[11px] text-gray-400">{targetUrl}</p>
               </div>
             </div>
-            <Button onClick={() => window.open(module.url, "_blank", "noopener,noreferrer")}>
+            <Button onClick={() => window.open(targetUrl, "_blank", "noopener,noreferrer")}>
               <ExternalLink className="h-4 w-4 mr-1" /> Abrir {module.menuLabel}
             </Button>
           </div>
