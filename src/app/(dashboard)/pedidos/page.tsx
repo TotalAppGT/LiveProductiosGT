@@ -36,10 +36,56 @@ function reportDateLabel(dateStr: string) {
   });
 }
 
+function addDays(dateStr: string, days: number) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + days * 86400000).toISOString().slice(0, 10);
+}
+
+function weekLabelOf(start: string) {
+  const end = addDays(start, 6);
+  const fmt = (s: string) => {
+    const [y, m, d] = s.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("es-GT", {
+      timeZone: "UTC", day: "2-digit", month: "short",
+    });
+  };
+  const [y] = start.split("-");
+  return `${fmt(start)} – ${fmt(end)} ${y}`;
+}
+
+// Nombre visible del cuadro: el cliente o el nombre del evento, sin el número
+// interno de la orden.
+function orderDisplayName(o: any) {
+  const name = String(o?.eventName || "").trim();
+  const afterDash = name.split(/\s+[—–]\s+/).pop()?.trim();
+  return (String(o?.clientName || "").trim() || afterDash || name || "Cuadro").trim();
+}
+
+// Semana ISO (lunes a domingo) para el selector nativo.
+function isoWeekValue(dateStr: string) {
+  const d = new Date(dateStr + "T00:00:00Z");
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day + 3);
+  const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const week = 1 + Math.round((d.getTime() - first.getTime()) / 86400000 / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+function mondayFromIsoWeek(value: string) {
+  const [y, w] = value.split("-W").map(Number);
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  const day = (jan4.getUTCDay() + 6) % 7;
+  const monday = new Date(jan4.getTime() - day * 86400000 + (w - 1) * 7 * 86400000);
+  return monday.toISOString().slice(0, 10);
+}
+
 export default function PedidosPage() {
   const { user, token } = useAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [reportDate, setReportDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "America/Guatemala" }));
+  const [weekStart, setWeekStart] = useState(() =>
+    weekRangeOf(new Date().toLocaleDateString("en-CA", { timeZone: "America/Guatemala" })).from
+  );
   const [singleReportId, setSingleReportId] = useState("");
   const reportDateOptions = (() => {
     const map = new Map<string, { date: string; count: number }>();
@@ -719,9 +765,15 @@ export default function PedidosPage() {
     const db = b.eventDate ? new Date(b.eventDate).getTime() : Number.POSITIVE_INFINITY;
     return da - db || (a.orderNumber || 0) - (b.orderNumber || 0);
   });
+  const weekEnd = addDays(weekStart, 6);
+  const weekOrders = sortedOrders.filter((o) => {
+    if (!o.eventDate) return false;
+    const d = new Date(o.eventDate).toLocaleDateString("en-CA", { timeZone: "America/Guatemala" });
+    return d >= weekStart && d <= weekEnd;
+  });
   const dayGroups: { key: string; label: string; orders: typeof sortedOrders }[] = [];
   const groupIndex = new Map<string, number>();
-  for (const o of sortedOrders) {
+  for (const o of weekOrders) {
     const key = o.eventDate ? new Date(o.eventDate).toISOString().slice(0, 10) : "sin-fecha";
     let idx = groupIndex.get(key);
     if (idx === undefined) {
@@ -851,7 +903,7 @@ export default function PedidosPage() {
           <option value="">Elegí un cuadro</option>
           {orders.map((o) => (
             <option key={o.id} value={o.id}>
-              #{o.orderNumber} · {o.eventName}{o.eventDate ? ` · ${new Date(o.eventDate).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "2-digit" })}` : ""}
+              {orderDisplayName(o)}{o.eventDate ? ` · ${new Date(o.eventDate).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "2-digit" })}` : ""}
             </option>
           ))}
         </select>
@@ -888,6 +940,42 @@ export default function PedidosPage() {
       </div>
 
       {tab === "cuadros" && (<>
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+        <button
+          type="button"
+          onClick={() => setWeekStart(addDays(weekStart, -7))}
+          className="rounded-lg border px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+          title="Semana anterior"
+        >
+          ‹
+        </button>
+        <input
+          type="week"
+          value={isoWeekValue(weekStart)}
+          onChange={(e) => { if (e.target.value) setWeekStart(mondayFromIsoWeek(e.target.value)); }}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          title="Elegir semana"
+        />
+        <span className="text-sm font-semibold text-gray-900 dark:text-white">{weekLabelOf(weekStart)}</span>
+        <button
+          type="button"
+          onClick={() => setWeekStart(addDays(weekStart, 7))}
+          className="rounded-lg border px-3 py-1.5 text-sm font-semibold text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+          title="Semana siguiente"
+        >
+          ›
+        </button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setWeekStart(weekRangeOf(new Date().toLocaleDateString("en-CA", { timeZone: "America/Guatemala" })).from)}
+        >
+          Esta semana
+        </Button>
+        <span className="ml-auto text-xs text-gray-500">
+          {weekOrders.length} cuadro{weekOrders.length === 1 ? "" : "s"} en la semana
+        </span>
+      </div>
       {compareIds.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
           <span className="text-sm text-blue-800 dark:text-blue-200">
@@ -907,7 +995,7 @@ export default function PedidosPage() {
                 const o = orders.find((x) => x.id === id);
                 return o ? (
                   <option key={id} value={id}>
-                    Desde: #{o.orderNumber} · {o.eventName}
+                    Desde: {orderDisplayName(o)}
                   </option>
                 ) : null;
               })}
@@ -926,7 +1014,7 @@ export default function PedidosPage() {
                 const o = orders.find((x) => x.id === id);
                 return o ? (
                   <option key={id} value={id}>
-                    Destino: #{o.orderNumber} · {o.eventName}
+                    Destino: {orderDisplayName(o)}
                   </option>
                 ) : null;
               })}
@@ -995,7 +1083,7 @@ export default function PedidosPage() {
                     className="h-4 w-4 shrink-0 cursor-pointer"
                     title="Seleccionar para comparar / trasiego"
                   />
-                  <span className="font-bold text-blue-600">#{o.orderNumber}</span>
+                  <h3 className="truncate font-semibold text-gray-900 dark:text-white">{orderDisplayName(o)}</h3>
                   <span className={`px-2 py-0.5 rounded text-xs font-medium ${
                     o.status === "LISTO" ? "bg-green-100 text-green-700" :
                     o.status === "POR_RECIBIR" ? "bg-amber-100 text-amber-700" :
@@ -1006,7 +1094,6 @@ export default function PedidosPage() {
                     {STATUS_LABELS[o.status] || o.status}
                   </span>
                 </div>
-                <h3 className="font-semibold mt-1">{o.eventName}</h3>
                 <p className="text-xs text-gray-400">
                   {o.eventDate ? new Date(o.eventDate).toLocaleDateString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "short", year: "numeric" }) + " · " : ""}
                   {o.items?.length || 0} items · Creado por {o.createdBy?.name}
@@ -1028,8 +1115,8 @@ export default function PedidosPage() {
             </div>
           </section>
         ))}
-        {filteredOrders.length === 0 && (
-          <p className="text-center text-gray-400 py-8">No hay cuadros. Creá el primero con "Nuevo Cuadro".</p>
+        {weekOrders.length === 0 && (
+          <p className="text-center text-gray-400 py-8">No hay cuadros en esta semana. Probá con otra semana o actualizá los cuadros.</p>
         )}
       </div>
       </>)}
