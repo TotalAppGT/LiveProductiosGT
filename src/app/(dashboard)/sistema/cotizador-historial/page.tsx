@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -84,6 +84,8 @@ export default function CotizadorHistorialPage() {
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const autoSyncTried = useRef(false);
 
   const load = useCallback(
     async (opts?: { page?: number; search?: string }) => {
@@ -108,6 +110,7 @@ export default function CotizadorHistorialPage() {
         setPages(json.data.pages);
         setPage(json.data.page);
         setLastSync(json.data.lastSync);
+        setLoadedOnce(true);
       } catch {
         setError("Error de conexión al cargar el historial");
       } finally {
@@ -121,6 +124,18 @@ export default function CotizadorHistorialPage() {
     if (token) load({ page: 1, search: "" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  // Si el respaldo tiene más de 15 minutos (o nunca se hizo), sincroniza solo
+  // al abrir el historial. La sincronización es incremental: solo sube lo nuevo.
+  useEffect(() => {
+    if (!loadedOnce || autoSyncTried.current) return;
+    const stale = !lastSync || Date.now() - new Date(lastSync).getTime() > 15 * 60 * 1000;
+    if (stale) {
+      autoSyncTried.current = true;
+      syncNow(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedOnce, lastSync]);
 
   async function syncNow(force = false) {
     if (!token || syncing) return;
