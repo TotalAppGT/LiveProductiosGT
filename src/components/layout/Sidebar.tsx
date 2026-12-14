@@ -53,6 +53,7 @@ interface NavItem {
   icon: typeof LayoutDashboard;
   roles?: UserRole[];
   beta?: boolean;
+  badge?: string;
 }
 
 interface NavGroup {
@@ -73,10 +74,10 @@ const navGroups: NavGroup[] = [
     label: "Programas",
     hint: "Cotizador · Equipos · Luxury",
     items: [
-    { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true },
-    { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true },
-    { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true },
-    { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true },
+    { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true, badge: "NUEVO" },
+    { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true, badge: "NUEVO" },
+    { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true, badge: "NUEVO" },
+    { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true, badge: "NUEVO" },
     ],
   },
   {
@@ -191,9 +192,9 @@ function Sidebar() {
             )}
           />
           {!sidebarCollapsed && <span className="flex-1 text-left">{item.label}</span>}
-          {!sidebarCollapsed && item.beta && (
+          {!sidebarCollapsed && (item.badge || item.beta) && (
             <span className="ml-auto rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
-              BETA
+              {item.badge || "BETA"}
             </span>
           )}
         </button>

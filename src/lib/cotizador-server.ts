@@ -4,8 +4,9 @@ import { prisma } from "@/lib/prisma";
 // URL interna/pública del Cotizador. En el VPS nuevo puede apuntar al
 // contenedor; por defecto usa la URL pública del Cotizador.
 export function cotizadorUpstream(): string {
+  const fromEnv = process.env["COTIZADOR_UPSTREAM"];
   return (
-    process.env.COTIZADOR_UPSTREAM ||
+    fromEnv ||
     "http://ji06wwu8odrdvroozlitntma.144.202.91.4.sslip.io"
   ).replace(/\/+$/, "");
 }
