@@ -31,6 +31,7 @@ import {
   Eye,
   Bell,
   FolderOpen,
+  FileText,
   TrendingUp,
   NotebookPen,
   MapPin,
@@ -73,6 +74,7 @@ const navGroups: NavGroup[] = [
     hint: "Cotizador · Equipos · Luxury",
     items: [
     { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true },
+    { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true },
     { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true },
     { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true },
     ],

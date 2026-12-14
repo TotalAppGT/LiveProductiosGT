@@ -75,12 +75,22 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
             Preparando la sesión…
           </div>
         )}
-        <button
-          onClick={() => router.push("/dashboard")}
-          className="absolute bottom-4 left-4 z-[60] rounded-full bg-gray-900/80 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur transition-colors hover:bg-gray-900"
-        >
-          ← Volver al admin
-        </button>
+        <div className="absolute bottom-4 left-4 z-[60] flex items-center gap-2">
+          <button
+            onClick={() => router.push("/dashboard")}
+            className="rounded-full bg-gray-900/80 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur transition-colors hover:bg-gray-900"
+          >
+            ← Volver al admin
+          </button>
+          {moduleKey === "cotizador" && (
+            <button
+              onClick={() => router.push("/sistema/cotizador-historial")}
+              className="rounded-full bg-emerald-600/90 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur transition-colors hover:bg-emerald-700"
+            >
+              Historial de cotizaciones
+            </button>
+          )}
+        </div>
       </div>
     );
   }

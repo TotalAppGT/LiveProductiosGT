@@ -1250,3 +1250,31 @@ model AttendanceRecord {
   @@index([userId, createdAt])
   @@index([createdAt])
 }
+
+// Historial de cotizaciones del Cotizador, respaldado en R2 (JSON + PDF).
+model Cotizacion {
+  id          String   @id @default(cuid())
+  cotizadorId Int      @unique
+  quoteNumber String?
+  quoteCode   String?
+  quoteDate   String?
+  eventDate   String?
+  clientName  String?
+  clientPhone String?
+  eventPlace  String?
+  packageName String?
+  serviceName String?
+  total       Float?
+  fileName    String?
+  jsonKey     String?
+  pdfKey      String?
+  jsonSize    Int?
+  pdfSize     Int?
+  quoteData   Json?
+  syncedAt    DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([quoteDate])
+  @@index([clientName])
+}
