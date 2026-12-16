@@ -34,7 +34,12 @@ export function middleware(request: NextRequest) {
     upstreamPath = pathname.slice("/cotizador".length);
   } else if (pathname === "/luxury") {
     upstreamPath = "/luxury/index.html";
-  } else if (pathname.startsWith("/luxury/") || pathname.startsWith("/cotizaciones-generadas/")) {
+  } else if (
+    pathname.startsWith("/luxury/") ||
+    pathname.startsWith("/cotizaciones-generadas/") ||
+    pathname.startsWith("/cuadros-equipo/") ||
+    pathname.startsWith("/requerimientos/realizado/")
+  ) {
     upstreamPath = pathname;
   } else {
     const match = pathname.match(/^\/api\/([^/]+)/);
@@ -52,6 +57,8 @@ export const config = {
     "/luxury",
     "/luxury/:path*",
     "/cotizaciones-generadas/:path*",
+    "/cuadros-equipo/:path*",
+    "/requerimientos/realizado/:path*",
     "/api/cotizaciones/:path*",
     "/api/cuadros-equipo/:path*",
     "/api/requerimientos/:path*",
