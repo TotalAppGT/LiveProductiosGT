@@ -35,6 +35,7 @@ export function middleware(request: NextRequest) {
   } else if (pathname === "/luxury") {
     upstreamPath = "/luxury/index.html";
   } else if (
+    pathname === "/warehouse-module.html" ||
     pathname.startsWith("/luxury/") ||
     pathname.startsWith("/cotizaciones-generadas/") ||
     pathname.startsWith("/cuadros-equipo/") ||
@@ -59,6 +60,7 @@ export const config = {
     "/cotizaciones-generadas/:path*",
     "/cuadros-equipo/:path*",
     "/requerimientos/realizado/:path*",
+    "/warehouse-module.html",
     "/api/cotizaciones/:path*",
     "/api/cuadros-equipo/:path*",
     "/api/requerimientos/:path*",
