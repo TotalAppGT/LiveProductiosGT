@@ -17,7 +17,7 @@ export type IntegrationModuleKey = "cotizador" | "requerimiento" | "luxury";
 export const INTEGRATION_PATHS: Record<IntegrationModuleKey, string> = {
   cotizador: "/cotizador/index.html",
   requerimiento: "/cotizador/index.html#requerimiento-equipo",
-  luxury: "/luxury/index.html",
+  luxury: "/luxury/index.html?module=dashboard",
 };
 
 export type IntegrationModule = {

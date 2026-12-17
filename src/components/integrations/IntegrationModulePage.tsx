@@ -105,9 +105,13 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
         </div>
         <h1 className="text-lg font-semibold text-gray-900 dark:text-white">{module.title}</h1>
         <p className="mt-1 text-sm text-gray-500">{module.description}</p>
-        <Button className="mt-6" onClick={() => window.open(targetUrl, "_blank", "noopener,noreferrer")}>
-          <ExternalLink className="h-4 w-4 mr-1" /> Abrir {module.menuLabel}
+        <Button className="mt-6" disabled={!ssoReady} onClick={() => window.open(targetUrl, "_blank", "noopener,noreferrer")}>
+          <ExternalLink className="h-4 w-4 mr-1" />
+          {ssoReady ? `Abrir ${module.menuLabel}` : "Preparando sesión…"}
         </Button>
+        <p className="mt-3 text-xs text-gray-400">
+          Se abrirá en una pestaña nueva con la sesión de tu usuario del admin.
+        </p>
       </div>
     </div>
   );
