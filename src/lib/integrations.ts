@@ -74,7 +74,7 @@ export const INTEGRATION_MODULES: Record<IntegrationModuleKey, IntegrationModule
       "Historial de viajes",
       "Acceso por roles",
     ],
-    embeddable: false,
+    embeddable: true,
   },
 };
 
