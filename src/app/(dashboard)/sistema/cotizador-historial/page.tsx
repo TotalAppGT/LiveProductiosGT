@@ -52,8 +52,21 @@ const money = (value: number | null) =>
 
 const shortDate = (value: string | null) => {
   if (!value) return "—";
-  const d = new Date(value);
-  if (isNaN(d.getTime())) return value;
+  const raw = String(value).trim();
+  const dateOnly = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (dateOnly) {
+    const d = new Date(`${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}T12:00:00Z`);
+    if (!isNaN(d.getTime())) {
+      return d.toLocaleDateString("es-GT", {
+        timeZone: "UTC",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+    }
+  }
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return raw;
   return d.toLocaleDateString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "short", year: "numeric" });
 };
 
