@@ -16,26 +16,46 @@ export async function GET(request: NextRequest) {
     const search = (sp.get("search") || "").trim();
     const page = Math.max(1, parseInt(sp.get("page") || "1", 10) || 1);
     const limit = Math.min(200, Math.max(1, parseInt(sp.get("limit") || "50", 10) || 50));
+    const dateType = sp.get("dateType") === "event" ? "event" : "quote";
+    const validDate = (value: string | null) => {
+      const text = (value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+      const date = new Date(`${text}T00:00:00Z`);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : null;
+    };
+    let from = validDate(sp.get("from"));
+    let to = validDate(sp.get("to"));
+    if (from && to && from > to) [from, to] = [to, from];
 
-    const where: Prisma.CotizacionWhereInput = search
-      ? {
-          OR: [
-            { quoteNumber: { contains: search, mode: "insensitive" } },
-            { quoteCode: { contains: search, mode: "insensitive" } },
-            { clientName: { contains: search, mode: "insensitive" } },
-            { clientPhone: { contains: search, mode: "insensitive" } },
-            { eventPlace: { contains: search, mode: "insensitive" } },
-            { packageName: { contains: search, mode: "insensitive" } },
-            { fileName: { contains: search, mode: "insensitive" } },
-            { quoteDate: { contains: search, mode: "insensitive" } },
-          ],
-        }
-      : {};
+    const conditions: Prisma.CotizacionWhereInput[] = [];
+    if (search) {
+      conditions.push({
+        OR: [
+          { quoteNumber: { contains: search, mode: "insensitive" } },
+          { quoteCode: { contains: search, mode: "insensitive" } },
+          { clientName: { contains: search, mode: "insensitive" } },
+          { clientPhone: { contains: search, mode: "insensitive" } },
+          { eventPlace: { contains: search, mode: "insensitive" } },
+          { packageName: { contains: search, mode: "insensitive" } },
+          { fileName: { contains: search, mode: "insensitive" } },
+          { quoteDate: { contains: search, mode: "insensitive" } },
+          { eventDate: { contains: search, mode: "insensitive" } },
+        ],
+      });
+    }
+    if (from || to) {
+      const range = {
+        ...(from ? { gte: from } : {}),
+        ...(to ? { lte: to } : {}),
+      };
+      conditions.push(dateType === "event" ? { eventDate: range } : { quoteDate: range });
+    }
+    const where: Prisma.CotizacionWhereInput = conditions.length ? { AND: conditions } : {};
 
     const [rows, total, configRows] = await Promise.all([
       prisma.cotizacion.findMany({
         where,
-        orderBy: [{ syncedAt: "desc" }, { quoteNumber: "desc" }],
+        orderBy: [{ quoteNumber: "desc" }, { cotizadorId: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
         select: {

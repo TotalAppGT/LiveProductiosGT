@@ -40,10 +40,22 @@ type QuotesResponse = {
     total: number;
     page: number;
     pages: number;
+    limit: number;
     lastSync: string | null;
     lastSyncTotal: number | null;
   };
 };
+
+type DateType = "quote" | "event";
+
+type Filters = {
+  search: string;
+  from: string;
+  to: string;
+  dateType: DateType;
+};
+
+const EMPTY_FILTERS: Filters = { search: "", from: "", to: "", dateType: "quote" };
 
 const money = (value: number | null) =>
   value === null || value === undefined
@@ -90,8 +102,12 @@ export default function CotizadorHistorialPage() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(50);
   const [search, setSearch] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
+  const [dateType, setDateType] = useState<DateType>("quote");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -101,15 +117,18 @@ export default function CotizadorHistorialPage() {
   const autoSyncTried = useRef(false);
 
   const load = useCallback(
-    async (opts?: { page?: number; search?: string }) => {
+    async (opts?: { page?: number; filters?: Filters; limit?: number }) => {
       if (!token) return;
       setLoading(true);
       setError("");
       try {
-        const p = opts?.page ?? page;
-        const q = opts?.search ?? appliedSearch;
-        const params = new URLSearchParams({ page: String(p), limit: "40" });
-        if (q.trim()) params.set("search", q.trim());
+        const p = opts?.page ?? 1;
+        const f = opts?.filters ?? filters;
+        const l = opts?.limit ?? limit;
+        const params = new URLSearchParams({ page: String(p), limit: String(l), dateType: f.dateType });
+        if (f.search.trim()) params.set("search", f.search.trim());
+        if (f.from) params.set("from", f.from);
+        if (f.to) params.set("to", f.to);
         const res = await fetch(`/api/integrations/cotizador/quotes?${params.toString()}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -130,11 +149,11 @@ export default function CotizadorHistorialPage() {
         setLoading(false);
       }
     },
-    [token, page, appliedSearch]
+    [token, filters, limit]
   );
 
   useEffect(() => {
-    if (token) load({ page: 1, search: "" });
+    if (token) load({ page: 1, filters: EMPTY_FILTERS, limit: 50 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -171,7 +190,7 @@ export default function CotizadorHistorialPage() {
         `Sincronizadas ${d.synced} de ${d.total} cotizaciones. JSON nuevos: ${d.jsonUploaded}. PDFs nuevos: ${d.pdfUploaded}.` +
           (d.errors?.length ? ` Con ${d.errors.length} observaciones.` : "")
       );
-      await load({ page: 1, search: appliedSearch });
+      await load({ page: 1, filters, limit });
     } catch {
       setError("Error de conexión al sincronizar");
       setMessage("");
@@ -180,11 +199,35 @@ export default function CotizadorHistorialPage() {
     }
   }
 
-  function submitSearch(e: React.FormEvent) {
+  function submitFilters(e: React.FormEvent) {
     e.preventDefault();
-    setAppliedSearch(search);
-    load({ page: 1, search });
+    const next: Filters = {
+      search: search.trim(),
+      from: fromDate,
+      to: toDate,
+      dateType,
+    };
+    setFilters(next);
+    load({ page: 1, filters: next, limit });
   }
+
+  function clearFilters() {
+    setSearch("");
+    setFromDate("");
+    setToDate("");
+    setDateType("quote");
+    setFilters(EMPTY_FILTERS);
+    load({ page: 1, filters: EMPTY_FILTERS, limit });
+  }
+
+  function changeLimit(value: number) {
+    setLimit(value);
+    load({ page: 1, filters, limit: value });
+  }
+
+  const hasActiveFilters = Boolean(filters.search || filters.from || filters.to || filters.dateType !== "quote");
+  const startRow = total === 0 ? 0 : (page - 1) * limit + 1;
+  const endRow = Math.min(total, page * limit);
 
   return (
     <div className="mx-auto max-w-7xl p-4 md:p-6">
@@ -212,8 +255,9 @@ export default function CotizadorHistorialPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-xs text-gray-500 shadow-sm">
         <span>
-          <b className="text-gray-800">{total}</b> cotizaciones en el admin
+          <b className="text-gray-800">{total}</b> cotizaciones encontradas
         </span>
+        <span className="text-gray-400">Ordenadas de la más reciente a la más antigua</span>
         <span>
           Última sincronización: <b className="text-gray-700">{lastSync ? dateTime(lastSync) : "nunca"}</b>
         </span>
@@ -239,19 +283,70 @@ export default function CotizadorHistorialPage() {
         </div>
       )}
 
-      <form onSubmit={submitSearch} className="mb-4 flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por número, cliente, lugar, paquete o fecha…"
-            className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-          />
+      <form onSubmit={submitFilters} className="mb-4 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[240px] flex-1">
+            <label className="mb-1 block text-xs font-medium text-gray-500" htmlFor="history-search">
+              Buscar cotización
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                id="history-search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Número, cliente, teléfono, lugar o paquete…"
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-500" htmlFor="history-date-type">
+              Filtrar fechas por
+            </label>
+            <select
+              id="history-date-type"
+              value={dateType}
+              onChange={(e) => setDateType(e.target.value === "event" ? "event" : "quote")}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+            >
+              <option value="quote">Fecha de cotización</option>
+              <option value="event">Fecha del evento</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-500" htmlFor="history-from">
+              Desde
+            </label>
+            <input
+              id="history-from"
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-500" htmlFor="history-to">
+              Hasta
+            </label>
+            <input
+              id="history-to"
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+            />
+          </div>
+          <Button type="submit" size="sm">
+            <Search className="h-4 w-4 mr-1" /> Buscar
+          </Button>
+          {(hasActiveFilters || search || fromDate || toDate) && (
+            <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+              Limpiar filtros
+            </Button>
+          )}
         </div>
-        <Button type="submit" variant="outline" size="sm">
-          Buscar
-        </Button>
       </form>
 
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -259,8 +354,8 @@ export default function CotizadorHistorialPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
-                <th className="px-3 py-2">Nº</th>
-                <th className="px-3 py-2">Fecha</th>
+                <th className="px-3 py-2">N.º</th>
+                <th className="px-3 py-2">Fecha cotización</th>
                 <th className="px-3 py-2">Cliente</th>
                 <th className="px-3 py-2">Evento / Lugar</th>
                 <th className="px-3 py-2">Paquete</th>
@@ -279,7 +374,7 @@ export default function CotizadorHistorialPage() {
               {!loading && records.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-3 py-8 text-center text-gray-400">
-                    No hay cotizaciones todavía. Presioná “Sincronizar con Cotizador”.
+                    No se encontraron cotizaciones con esos filtros.
                   </td>
                 </tr>
               )}
@@ -328,16 +423,28 @@ export default function CotizadorHistorialPage() {
             </tbody>
           </table>
         </div>
-        {pages > 1 && (
-          <div className="flex items-center justify-between border-t border-gray-100 px-3 py-2 text-xs text-gray-500">
-            <span>
-              Página {page} de {pages}
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-3 py-2 text-xs text-gray-500">
+          <span>
+            Mostrando {startRow}–{endRow} de {total} · Página {page} de {pages}
+          </span>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1">
+              Mostrar
+              <select
+                value={limit}
+                onChange={(e) => changeLimit(Number(e.target.value))}
+                className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </label>
             <div className="flex gap-2">
               <button
                 type="button"
                 disabled={page <= 1 || loading}
-                onClick={() => load({ page: page - 1 })}
+                onClick={() => load({ page: page - 1, filters, limit })}
                 className="rounded-md border px-2 py-1 disabled:opacity-40"
               >
                 Anterior
@@ -345,14 +452,14 @@ export default function CotizadorHistorialPage() {
               <button
                 type="button"
                 disabled={page >= pages || loading}
-                onClick={() => load({ page: page + 1 })}
+                onClick={() => load({ page: page + 1, filters, limit })}
                 className="rounded-md border px-2 py-1 disabled:opacity-40"
               >
                 Siguiente
               </button>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
