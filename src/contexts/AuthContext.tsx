@@ -200,12 +200,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           clearTimeout(fallbackTimer);
         }
       } else {
-        if (hasPersistedAuth) {
-          setState((prev) => ({
-            ...prev,
-            loading: false,
-            initialized: true,
-          }));
+        if (hasPersistedAuth && persisted.token) {
+          try {
+            const response = await fetch("/api/auth/me", {
+              headers: { Authorization: `Bearer ${persisted.token}` },
+            });
+            const result = await response.json().catch(() => null);
+            if (response.ok && result?.success && result.data) {
+              persistAuth(persisted.token, result.data);
+              setState({
+                user: result.data,
+                token: persisted.token,
+                loading: false,
+                initialized: true,
+              });
+            } else {
+              persistAuth(null, null);
+              setState({
+                user: null,
+                token: null,
+                loading: false,
+                initialized: true,
+              });
+            }
+          } catch {
+            // Sin conexión: conservar la sesión guardada para reintentar al recargar.
+            setState((prev) => ({
+              ...prev,
+              loading: false,
+              initialized: true,
+            }));
+          }
         } else {
           persistAuth(null, null);
           setState({

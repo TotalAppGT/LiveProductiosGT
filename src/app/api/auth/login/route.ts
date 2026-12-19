@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { generateToken, comparePassword } from "@/lib/auth";
 import { getAdminAuth } from "@/lib/firebase-admin";
 import { phoneMatch } from "@/lib/phone";
+import { cotizadorSsoCookie } from "@/lib/cotizador-server";
 
 export async function POST(request: NextRequest) {
   try {
@@ -125,7 +126,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         success: true,
         data: { user, token },
@@ -133,6 +134,13 @@ export async function POST(request: NextRequest) {
       },
       { status: 200 }
     );
+    try {
+      const sso = await cotizadorSsoCookie();
+      if (sso) response.cookies.set(sso);
+    } catch {
+      // El SSO también se prepara al entrar al módulo; no bloquea el login.
+    }
+    return response;
   } catch (error) {
     console.error("Error en login:", error);
     return NextResponse.json(

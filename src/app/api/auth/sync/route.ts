@@ -2,6 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateToken, hashPassword, authenticateRequest } from "@/lib/auth";
 import { getAdminAuth } from "@/lib/firebase-admin";
+import { cotizadorSsoCookie } from "@/lib/cotizador-server";
+
+async function attachSsoCookie(response: NextResponse) {
+  try {
+    const sso = await cotizadorSsoCookie();
+    if (sso) response.cookies.set(sso);
+  } catch {
+    // El SSO también se prepara al entrar al módulo; no bloquea la sesión.
+  }
+  return response;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -75,14 +86,14 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json(
+      return attachSsoCookie(NextResponse.json(
         {
           success: true,
           data: { user: updatedUser, token, isNew: false },
           message: "Usuario sincronizado exitosamente",
         },
         { status: 200 }
-      );
+      ));
     }
 
     user = await prisma.user.findUnique({
@@ -120,14 +131,14 @@ export async function POST(request: NextRequest) {
 
       const token = generateToken(user.id, user.role, user.tenantId);
 
-      return NextResponse.json(
+      return attachSsoCookie(NextResponse.json(
         {
           success: true,
           data: { user: updatedUser, token, isNew: false },
           message: "Usuario vinculado con Firebase exitosamente",
         },
         { status: 200 }
-      );
+      ));
     }
 
     const randomPassword = Math.random().toString(36).slice(-12) + "A1!";
@@ -171,14 +182,14 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json(
+    return attachSsoCookie(NextResponse.json(
       {
         success: true,
         data: { user: newUser, token, isNew: true },
         message: "Usuario creado y sincronizado exitosamente",
       },
       { status: 201 }
-    );
+    ));
   } catch (error) {
     console.error("Error en sync:", error);
     return NextResponse.json(
