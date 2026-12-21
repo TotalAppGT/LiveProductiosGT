@@ -207,37 +207,43 @@ async function candidatesContext(query: string, history: string[] = []): Promise
     const all = await fetchLiveBotCandidates();
     const currentNorm = normalizeText(query);
     const priorMessages = (history || []).filter(Boolean);
-    const previousCandidateQuery =
-      [...priorMessages]
-        .reverse()
-        .find((item) =>
-          /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bpiloto|\bconductor|\baudio|\biluminacion|\blaser\b|\bmaquina|\bllamar\b|\baprobad|\brevisar\b|\bno cumple\b/.test(
-            normalizeText(item)
-          )
-        ) || "";
+    const priorCandidateQueries = priorMessages.filter((item) =>
+      /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bpiloto|\bconductor|\baudio|\biluminacion|\blaser\b|\bmaquina|\bllamar\b|\baprobad|\brevisar\b|\bno cumple\b/.test(
+        normalizeText(item)
+      )
+    );
 
     const currentPlazas = detectPlazas(currentNorm);
-    const previousPlazas = previousCandidateQuery
-      ? detectPlazas(normalizeText(previousCandidateQuery))
-      : [];
+    let previousPlazas: LiveBotPlazaKey[] = [];
+    let previousRange: { from: string | null; to: string | null; label: string } | null = null;
+    let previousFiltro = "";
+    let previousPending = false;
+    for (const previousQuery of [...priorCandidateQueries].reverse()) {
+      if (!previousPlazas.length) {
+        const found = detectPlazas(normalizeText(previousQuery));
+        if (found.length) previousPlazas = found;
+      }
+      if (!previousRange) {
+        const parsed = parseDateRange(previousQuery);
+        if (parsed.from || parsed.to) previousRange = parsed;
+      }
+      if (!previousFiltro) previousFiltro = detectFiltro(previousQuery);
+      if (!previousPending) previousPending = detectPendingCall(previousQuery);
+    }
     const currentRange = parseDateRange(query);
-    const previousRange = previousCandidateQuery
-      ? parseDateRange(previousCandidateQuery)
-      : { from: null, to: null, label: "" };
     const range =
       currentRange.from || currentRange.to
         ? currentRange
-        : previousRange.from || previousRange.to
+        : previousRange
           ? previousRange
           : currentRange;
     const asksAll = /\btodos?\b|\btodas?\b|\bgeneral\b|\bcompleta?\b/.test(currentNorm);
     let filtro = detectFiltro(query);
-    if (!filtro && !asksAll && previousCandidateQuery) {
-      filtro = detectFiltro(previousCandidateQuery);
+    if (!filtro && !asksAll) {
+      filtro = previousFiltro;
     }
     const pendingCall =
-      detectPendingCall(query) ||
-      (!asksAll && previousCandidateQuery ? detectPendingCall(previousCandidateQuery) : false);
+      detectPendingCall(query) || (!asksAll ? previousPending : false);
     const plazas = currentPlazas.length ? currentPlazas : previousPlazas;
     const filters: LiveBotCandidateFilters = {
       ...(plazas.length ? { plazas } : {}),
