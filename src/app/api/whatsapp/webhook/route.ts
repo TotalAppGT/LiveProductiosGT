@@ -2965,7 +2965,7 @@ function suggestCommand(text: string): string | null {
     return "⏰ *Para posponer una tarea* escribí:\n\n`posponer [número] para [día]`\n\nEj: `posponer 3 para mañana`. Primero escribí *tareas* para ver los números.";
   }
 
-  if (/(complet|hech|finaliz|termin|list[oa]|hacer\s+la\s+tarea|acabar)/.test(lower)) {
+  if (/(^|\s)(hecho|completar|completado|finalizar|finalizado|terminar|terminado|acabar|marcar\s+(la\s+)?tarea|marcar\s+como\s+hecha)(\s|$)/.test(lower)) {
     return "✅ *Para marcar una tarea como hecha* escribí:\n\n`hecho [número]` (pueden ser varios: `hecho 1 2 3`)\n\nPrimero escribí *tareas* para ver los números.";
   }
 
@@ -3345,7 +3345,9 @@ export async function POST(request: NextRequest) {
                       setConversation(normalizedFrom, "await_location", { type: "SALIDA", place });
                     }
                   } else {
-                    const suggestion = suggestCommand(text);
+                    const suggestion = ["DUENO", "ADMIN", "JEFE"].includes(String(user.role || "").toUpperCase())
+                      ? null
+                      : suggestCommand(text);
                     const aiReply = suggestion ?? (await handleWhatsAppMessage(fromNumber, text));
 
                     const aiSentOk = await sendMessageChunked(fromNumber, aiReply);

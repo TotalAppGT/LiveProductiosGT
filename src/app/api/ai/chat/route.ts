@@ -39,6 +39,9 @@ export async function POST(request: NextRequest) {
         where: { id: auth.payload.userId },
         select: { id: true, name: true, role: true },
       });
+      const history = Array.isArray(body.history)
+        ? body.history.map((item: unknown) => String(item || "")).filter(Boolean).slice(-6)
+        : [];
       let toolsContext = "";
       if (user) {
         try {
@@ -46,12 +49,16 @@ export async function POST(request: NextRequest) {
             user,
             message: String(body.message || ""),
             channel: "ADMIN_CHAT",
+            history,
           });
           toolsContext = result.context;
         } catch (error) {
           console.error("Luna tools (admin chat) error:", error);
         }
       }
+      const historyText = history.length
+        ? "\n\nCONVERSACIÓN RECIENTE:\n" + history.map((item: string) => `Usuario: ${item}`).join("\n")
+        : "";
 
       const systemPrompt = body.systemPrompt
         ? `${body.systemPrompt}\n\n---\n\n${BASE_SYSTEM_PROMPT}`
@@ -63,7 +70,7 @@ export async function POST(request: NextRequest) {
         : "";
 
       messages = [
-        { role: "system", content: systemPrompt + contextText + toolInstruction },
+        { role: "system", content: systemPrompt + contextText + historyText + toolInstruction },
         { role: "user", content: body.message },
       ];
     } else {

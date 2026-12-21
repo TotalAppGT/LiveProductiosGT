@@ -152,6 +152,20 @@ function detectPlazas(normalized: string): LiveBotPlazaKey[] {
   return plazas;
 }
 
+function detectFiltro(query: string): string {
+  const normalized = normalizeText(query);
+  if (/\bno cumple\b|\brechazad/.test(normalized)) return "NO CUMPLE";
+  if (/\baprobad/.test(normalized)) return "APROBADO";
+  if (/\brevisar\b|\brevision\b/.test(normalized)) return "REVISAR";
+  return "";
+}
+
+function detectPendingCall(query: string): boolean {
+  return /\bpor llamar\b|\bpendientes? de llamar\b|\bfalta(n)? llamar\b|\bsin llamar\b/.test(
+    normalizeText(query)
+  );
+}
+
 function detectCandidateFilters(query: string): {
   filters: LiveBotCandidateFilters;
   label: string;
@@ -159,11 +173,8 @@ function detectCandidateFilters(query: string): {
   const normalized = normalizeText(query);
   const plazas = detectPlazas(normalized);
   const range = parseDateRange(query);
-  let filtro = "";
-  if (/\bno cumple\b|\brechazad/.test(normalized)) filtro = "NO CUMPLE";
-  else if (/\baprobad/.test(normalized)) filtro = "APROBADO";
-  else if (/\brevisar\b|\brevision\b/.test(normalized)) filtro = "REVISAR";
-  const pendingCall = /\bpor llamar\b|\bpendientes? de llamar\b|\bfalta(n)? llamar\b|\bsin llamar\b/.test(normalized);
+  const filtro = detectFiltro(query);
+  const pendingCall = detectPendingCall(query);
   const filters: LiveBotCandidateFilters = {
     ...(plazas.length ? { plazas } : {}),
     ...(filtro ? { filtro } : {}),
@@ -191,14 +202,70 @@ function renderCandidateLine(candidate: LiveBotCandidate): string {
   return `• [${candidate.plazaLabel}] ${candidate.nombre || "Sin nombre"} | Filtro: ${candidate.filtro || "SIN FILTRO"} | ${extras.join(" | ")}`;
 }
 
-async function candidatesContext(query: string): Promise<string> {
+async function candidatesContext(query: string, history: string[] = []): Promise<string> {
   try {
     const all = await fetchLiveBotCandidates();
-    const { filters, label } = detectCandidateFilters(query);
+    const currentNorm = normalizeText(query);
+    const priorMessages = (history || []).filter(Boolean);
+    const previousCandidateQuery =
+      [...priorMessages]
+        .reverse()
+        .find((item) =>
+          /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bpiloto|\bconductor|\baudio|\biluminacion|\blaser\b|\bmaquina|\bllamar\b|\baprobad|\brevisar\b|\bno cumple\b/.test(
+            normalizeText(item)
+          )
+        ) || "";
+
+    const currentPlazas = detectPlazas(currentNorm);
+    const previousPlazas = previousCandidateQuery
+      ? detectPlazas(normalizeText(previousCandidateQuery))
+      : [];
+    const currentRange = parseDateRange(query);
+    const previousRange = previousCandidateQuery
+      ? parseDateRange(previousCandidateQuery)
+      : { from: null, to: null, label: "" };
+    const range =
+      currentRange.from || currentRange.to
+        ? currentRange
+        : previousRange.from || previousRange.to
+          ? previousRange
+          : currentRange;
+    const asksAll = /\btodos?\b|\btodas?\b|\bgeneral\b|\bcompleta?\b/.test(currentNorm);
+    let filtro = detectFiltro(query);
+    if (!filtro && !asksAll && previousCandidateQuery) {
+      filtro = detectFiltro(previousCandidateQuery);
+    }
+    const pendingCall =
+      detectPendingCall(query) ||
+      (!asksAll && previousCandidateQuery ? detectPendingCall(previousCandidateQuery) : false);
+    const plazas = currentPlazas.length ? currentPlazas : previousPlazas;
+    const filters: LiveBotCandidateFilters = {
+      ...(plazas.length ? { plazas } : {}),
+      ...(filtro ? { filtro } : {}),
+      ...(range.from ? { from: range.from } : {}),
+      ...(range.to ? { to: range.to } : {}),
+      ...(pendingCall ? { pendingCall: true } : {}),
+    };
     const filtered = filterLiveBotCandidates(all, filters);
     const allSummary = summarizeLiveBotCandidates(all);
     const filteredSummary = summarizeLiveBotCandidates(filtered);
-    const list = filtered.slice(0, 15);
+
+    const formatContext = normalizeText([
+      ...priorMessages.slice(-2),
+      query,
+    ].join(" "));
+    const grouped = /\bseparad|\bpor filtro|\bagrupad|\ben orden|\bordenad/.test(formatContext);
+    const fullList = /\blista completa|\blistado completo|\btodos los|\btodas las|\blistado\b|\blista\b/.test(formatContext);
+    const maxList = grouped || fullList ? 80 : 15;
+    const list = filtered.slice(0, maxList);
+
+    const label = [
+      plazas.length ? `plaza: ${plazas.join(", ")}` : "todas las plazas",
+      filtro ? `filtro: ${filtro}` : "todos los filtros",
+      pendingCall ? "pendientes de llamar" : "",
+      range.from || range.to ? `fechas: ${range.label}` : "sin filtro de fecha",
+    ].filter(Boolean).join("; ");
+
     const lines = [
       `--- BOT DE CANDIDATOS (Google Sheets, solo lectura) ---`,
       `Total general registrado: ${allSummary.total}`,
@@ -208,13 +275,40 @@ async function candidatesContext(query: string): Promise<string> {
       `Resultados con filtro: ${filteredSummary.total}`,
       `Resultados por plaza: ${Object.entries(filteredSummary.byPlaza).map(([k, v]) => `${k}: ${v}`).join(" | ") || "ninguno"}`,
       `Resultados por filtro: ${Object.entries(filteredSummary.byFiltro).map(([k, v]) => `${k}: ${v}`).join(" | ") || "ninguno"}`,
-      filtered.length > list.length
-        ? `Mostrando los primeros ${list.length} de ${filtered.length} candidatos (ordenados por fecha más reciente):`
-        : list.length
-          ? `Candidatos encontrados:`
-          : `No hay candidatos que coincidan con la consulta.`,
-      ...list.map(renderCandidateLine),
     ];
+
+    if (!filtered.length) {
+      lines.push("No hay candidatos que coincidan con la consulta.");
+    } else if (grouped || fullList) {
+      const order = ["APROBADO", "REVISAR", "NO CUMPLE"];
+      const groups = new Map<string, LiveBotCandidate[]>();
+      for (const candidate of filtered) {
+        const key = candidate.filtro || "SIN FILTRO";
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(candidate);
+      }
+      const keys = [
+        ...order.filter((key) => groups.has(key)),
+        ...Array.from(groups.keys()).filter((key) => !order.includes(key)).sort(),
+      ];
+      lines.push(
+        `LISTADO COMPLETO (${filtered.length}) agrupado por filtro y ordenado alfabéticamente:`
+      );
+      for (const key of keys) {
+        const group = (groups.get(key) || []).sort((a, b) =>
+          a.nombre.localeCompare(b.nombre, "es")
+        );
+        lines.push(`**${key} (${group.length})**`);
+        lines.push(...group.map(renderCandidateLine));
+      }
+    } else {
+      lines.push(
+        filtered.length > list.length
+          ? `Mostrando los primeros ${list.length} de ${filtered.length} candidatos (ordenados por fecha más reciente):`
+          : "Candidatos encontrados:"
+      );
+      lines.push(...list.map(renderCandidateLine));
+    }
     return lines.join("\n");
   } catch (error) {
     return `--- BOT DE CANDIDATOS ---\nNo se pudo leer la hoja de candidatos en este momento (${error instanceof Error ? error.message : "error de conexión con Google Sheets"}).`;
@@ -481,26 +575,48 @@ export async function getLunaToolsContext(input: {
   user: { id: string; name?: string | null; role: LunaRole };
   message: string;
   channel: "WHATSAPP" | "ADMIN_CHAT";
+  history?: string[];
 }): Promise<LunaToolContext> {
   if (!ALLOWED_ROLES.has(String(input.user.role || "").toUpperCase())) {
     return { context: "", tools: [] };
   }
   const message = String(input.message || "").trim();
   if (!message) return { context: "", tools: [] };
+  const history = (input.history || []).map((item) => String(item || "").trim()).filter(Boolean);
+  const isCandidateQuery = (text: string) =>
+    /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bfiltro\b|\bpor llamar\b|\baprobad|\brevisar\b|\bpiloto|\baudio|\biluminacion|\blaser\b/.test(
+      normalizeText(text)
+    );
+  const previousDomainQuery =
+    [...history]
+      .reverse()
+      .find((item) =>
+        isCandidateQuery(item) ||
+        /\binventario\b|\bstock\b|\bexistencia|\bcuadros?\b|\bpedidos?\b|\blogistica\b|\btrasieg|\bcotizacion|\bcotizador\b|\breporte general\b|\bresumen general\b/.test(
+          normalizeText(item)
+        )
+      ) || "";
   const normalized = normalizeText(message);
-  const wantsGeneral = /\breporte general\b|\bresumen general\b|\btodo el sistema\b/.test(normalized);
-  const wantsCandidates = /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bfiltro\b|\bpor llamar\b|\baprobad/.test(normalized);
-  const wantsInventory = /\binventario\b|\bstock\b|\bexistencia|\bdisponib|\bfaltante|\brepuesto|\bequipo\b|\bconsola|\bparlante|\bmicrofono|\bluces?\b/.test(normalized);
-  const wantsOrders = /\bcuadros?\b|\bpedidos?\b|\bcuadro de evento\b/.test(normalized);
-  const wantsLogistics = /\blogistica\b|\btrasieg|\bcamion\b|\bruta\b|\btransporte\b|\bplan de logistica\b/.test(normalized);
-  const wantsQuotes = /\bcotizacion|\bhistorial de cotizaciones|\bcotizador\b/.test(normalized);
+  const detectionText = isCandidateQuery(message) ||
+    /\binventario\b|\bstock\b|\bexistencia|\bcuadros?\b|\bpedidos?\b|\blogistica\b|\btrasieg|\bcotizacion|\bcotizador\b|\breporte general\b|\bresumen general\b/.test(
+      normalized
+    )
+    ? message
+    : `${previousDomainQuery} ${message}`;
+  const normalizedDetection = normalizeText(detectionText);
+  const wantsGeneral = /\breporte general\b|\bresumen general\b|\btodo el sistema\b/.test(normalizedDetection);
+  const wantsCandidates = /\bcandidat|\bconvocatoria|\bvacante|\bplaza|\bfiltro\b|\bpor llamar\b|\baprobad|\brevisar\b|\bpiloto|\baudio|\biluminacion|\blaser\b|\blistado\b|\blista completa\b/.test(normalizedDetection);
+  const wantsInventory = /\binventario\b|\bstock\b|\bexistencia|\bdisponib|\bfaltante|\brepuesto|\bequipo\b|\bconsola|\bparlante|\bmicrofono|\bluces?\b/.test(normalizedDetection);
+  const wantsOrders = /\bcuadros?\b|\bpedidos?\b|\bcuadro de evento\b/.test(normalizedDetection);
+  const wantsLogistics = /\blogistica\b|\btrasieg|\bcamion\b|\bruta\b|\btransporte\b|\bplan de logistica\b/.test(normalizedDetection);
+  const wantsQuotes = /\bcotizacion|\bhistorial de cotizaciones|\bcotizador\b/.test(normalizedDetection);
 
   if (wantsGeneral) {
     const [inventory, orders, logistics, candidates] = await Promise.all([
       inventoryContext(message),
       ordersContext(message),
       logisticsContext(message),
-      candidatesContext(message),
+      candidatesContext(message, history),
     ]);
     const tools = ["inventario", "cuadros", "logistica", "candidatos"];
     await logLunaQuery(input.user.id, input.channel, message, tools);
@@ -510,26 +626,27 @@ export async function getLunaToolsContext(input: {
     };
   }
 
+  const effectiveQuery = detectionText || message;
   const tasks: Array<Promise<string>> = [];
   const tools: string[] = [];
   if (wantsInventory) {
     tools.push("inventario");
-    tasks.push(inventoryContext(message));
+    tasks.push(inventoryContext(effectiveQuery));
   }
   if (wantsLogistics) {
     tools.push("logistica");
-    tasks.push(logisticsContext(message));
+    tasks.push(logisticsContext(effectiveQuery));
   } else if (wantsOrders) {
     tools.push("cuadros");
-    tasks.push(ordersContext(message));
+    tasks.push(ordersContext(effectiveQuery));
   }
   if (wantsCandidates) {
     tools.push("candidatos");
-    tasks.push(candidatesContext(message));
+    tasks.push(candidatesContext(message, history));
   }
   if (wantsQuotes && !wantsCandidates) {
     tools.push("cotizaciones");
-    tasks.push(quotesContext(message));
+    tasks.push(quotesContext(effectiveQuery));
   }
   if (!tasks.length) return { context: "", tools: [] };
   const contexts = await Promise.all(tasks);

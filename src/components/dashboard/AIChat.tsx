@@ -260,6 +260,10 @@ export function AIChat() {
         body: JSON.stringify({
           message: content.trim(),
           context,
+          history: messages
+            .filter((m) => m.role === "user")
+            .slice(-6)
+            .map((m) => m.content),
         }),
       });
 

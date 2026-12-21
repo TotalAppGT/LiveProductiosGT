@@ -888,18 +888,62 @@ let proactiveText = "";
       } catch {
         // silencioso
       }
+    let recentConversation: Array<{ role: "user" | "assistant"; content: string }> = [];
+    try {
+      const recentRows = await prisma.whatsAppMessage.findMany({
+        where: {
+          type: "CHAT",
+          toNumber: {
+            in: [...new Set([phoneNumber, normalizedFrom, normalizedFromDigits].filter(Boolean))],
+          },
+          OR: [
+            { message: { startsWith: "[RECIBIDO]" } },
+            { message: { startsWith: "[RESPUESTA LUNA]" } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 12,
+        select: { message: true },
+      });
+      recentConversation = recentRows.reverse().map((row) => {
+        const raw = String(row.message || "");
+        if (raw.startsWith("[RECIBIDO]")) {
+          return { role: "user" as const, content: raw.replace(/^\[RECIBIDO\]\s*/, "") };
+        }
+        return { role: "assistant" as const, content: raw.replace(/^\[RESPUESTA LUNA\]\s*/, "") };
+      });
+    } catch (error) {
+      console.error("Luna conversation history error:", error);
+    }
+    const previousUserQueries = recentConversation
+      .filter((item) => item.role === "user")
+      .map((item) => item.content);
+    const conversationContext = recentConversation.length
+      ? `\n\n--- CONVERSACIÓN RECIENTE (WhatsApp) ---\n${recentConversation
+          .map((item) => `${item.role === "user" ? "Usuario" : "LUNA"}: ${item.content.slice(0, 600)}`)
+          .join("\n")}`
+      : "";
     let lunaToolsContext = "";
     try {
       const tools = await getLunaToolsContext({
         user: { id: user.id, name: user.name, role: user.role },
         message,
         channel: "WHATSAPP",
+        history: previousUserQueries,
       });
       lunaToolsContext = tools.context;
     } catch (error) {
       console.error("Luna tools (WhatsApp) error:", error);
     }
-    const fullContext = contextText + proactiveText + (lunaToolsContext ? `\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n${lunaToolsContext}` : "");
+    const listInstruction = lunaToolsContext
+      ? "\n\nINSTRUCCIÓN IMPORTANTE: si el usuario pide una lista, un listado completo, separado o en orden, incluye TODOS los registros del bloque DATOS REALES DEL SISTEMA agrupados por filtro y ordenados alfabéticamente, sin omitir ninguno. Usa únicamente esos datos reales y mantén la conversación previa."
+      : "";
+    const fullContext =
+      contextText +
+      proactiveText +
+      conversationContext +
+      (lunaToolsContext ? `\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n${lunaToolsContext}` : "") +
+      listInstruction;
 
     const lowerMsg = message.toLowerCase();
     const isAdminQuery =
@@ -1029,7 +1073,7 @@ let proactiveText = "";
           content: `El usuario ${user.name} (${user.role}) de Live Productions GT te ha enviado este mensaje por WhatsApp: "${message}"\n\nContexto actual del usuario:\n${fullContext}\n\nResponde como LUNA: profesional, cálida y útil. Mencioná números de tarea si aplica. Si el usuario necesita hacer una acción (completar, posponer, crear tarea), recordale el comando. Usá las sugerencias proactivas para anticiparte. Si algo del mensaje es ambiguo, hacé UNA pregunta corta para confirmar. Máximo 3-4 oraciones. Español de Guatemala.`,
         },
       ],
-      { temperature: 0.7, maxTokens: 600 }
+      { temperature: 0.7, maxTokens: lunaToolsContext ? 1600 : 600 }
     );
 
     await prisma.activity.create({
