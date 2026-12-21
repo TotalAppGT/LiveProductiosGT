@@ -14,6 +14,7 @@ const STATUS_LABELS: Record<string, string> = {
   EN_REVISION: "En revisión",
   EN_REPARACION: "En reparación",
   REPARADO: "Reparado (esperando reintegro)",
+  NO_REPARADO: "No reparado",
   POR_DESCARTAR: "Por descartar",
   DESCARTADO: "Descartado",
   DEVUELTO_A_BODEGA: "Devuelto a bodega",
@@ -24,12 +25,13 @@ const STATUS_COLORS: Record<string, string> = {
   EN_REVISION: "bg-yellow-100 text-yellow-700",
   EN_REPARACION: "bg-orange-100 text-orange-700",
   REPARADO: "bg-emerald-100 text-emerald-700",
+  NO_REPARADO: "bg-amber-100 text-amber-800",
   POR_DESCARTAR: "bg-red-100 text-red-700",
   DESCARTADO: "bg-red-100 text-red-700",
   DEVUELTO_A_BODEGA: "bg-blue-100 text-blue-700",
 };
 
-const OPEN_STATUSES = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "POR_DESCARTAR"];
+const OPEN_STATUSES = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"];
 const CLOSED_STATUSES = ["DEVUELTO_A_BODEGA", "DESCARTADO"];
 
 function fmtDate(value?: string | null) {
@@ -467,6 +469,18 @@ export default function TallerPage() {
                   </button>
                 )}
                 {(item.status === "EN_REVISION" || item.status === "EN_REPARACION") && (
+                  <button
+                    onClick={() => {
+                      const note = window.prompt("¿Por qué no se pudo reparar? (opcional)");
+                      if (note === null) return;
+                      updateStatus(item, "NO_REPARADO", { notes: [item.notes, note].filter(Boolean).join(" | ") });
+                    }}
+                    className="px-3 py-2 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 hover:bg-amber-200"
+                  >
+                    ⚠️ No reparado
+                  </button>
+                )}
+                {(item.status === "EN_REVISION" || item.status === "EN_REPARACION") && (
                   <button onClick={() => discard(item)} className="px-3 py-2 rounded-lg text-xs font-bold bg-red-100 text-red-700 hover:bg-red-200">
                     ❌ Descartar (baja)
                   </button>
@@ -476,7 +490,7 @@ export default function TallerPage() {
                     ⏳ Esperando aprobación admin
                   </div>
                 )}
-                {isAdmin && (item.status === "EN_REPARACION" || item.status === "REPARADO") && (
+                {isAdmin && (item.status === "EN_REPARACION" || item.status === "REPARADO" || item.status === "NO_REPARADO") && (
                   <button onClick={() => openReturn(item)} className="px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700">
                     📦 Devolver a bodega
                   </button>

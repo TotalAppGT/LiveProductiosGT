@@ -123,6 +123,7 @@ export async function POST(request: NextRequest) {
       repairQty,
       repairResponsible,
       lostQty,
+      minStock,
     } = body;
 
     if (!name) {
@@ -141,6 +142,7 @@ export async function POST(request: NextRequest) {
         repairQty: Number(repairQty) || 0,
         repairResponsible: repairResponsible || null,
         lostQty: Number(lostQty) || 0,
+        minStock: Math.max(0, Number(minStock) || 0),
         assignedToId: assignedToId || null,
         status: status || "DISPONIBLE",
         location: location || "Bodega Cristo Rey",

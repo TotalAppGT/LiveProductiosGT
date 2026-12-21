@@ -1944,6 +1944,7 @@ function InventoryFormModal({
   const [category, setCategory] = useState(item?.category || "AUDIO");
   const [quantity, setQuantity] = useState(String(item?.quantity || 1));
   const [unitValue, setUnitValue] = useState(String((item as any)?.unitValue ?? ""));
+  const [minStock, setMinStock] = useState(String((item as any)?.minStock ?? 0));
   const [status, setStatus] = useState(item?.status || "DISPONIBLE");
   const [location, setLocation] = useState(item?.location || "Bodega Cristo Rey");
   const [warehouse, setWarehouse] = useState(item?.warehouse || "Bodega Cristo Rey");
@@ -1960,6 +1961,7 @@ function InventoryFormModal({
     setCategory(item?.category || "AUDIO");
     setQuantity(String(item?.quantity ?? 1));
     setUnitValue(String((item as any)?.unitValue ?? ""));
+    setMinStock(String((item as any)?.minStock ?? 0));
     setStatus(item?.status || "DISPONIBLE");
     setLocation(item?.location || "Bodega Cristo Rey");
     setWarehouse(item?.warehouse || "Bodega Cristo Rey");
@@ -2005,6 +2007,7 @@ function InventoryFormModal({
           category,
           quantity: parseInt(quantity) || 1,
           unitValue: unitValue === "" ? null : Number(unitValue),
+          minStock: Math.max(0, parseInt(minStock) || 0),
           status,
           location,
           warehouse,
@@ -2073,6 +2076,13 @@ function InventoryFormModal({
           step="0.01"
           value={unitValue}
           onChange={(e) => setUnitValue(e.target.value)}
+        />
+        <Input
+          label="Stock mínimo (consumibles / alertas de reposición)"
+          type="number"
+          min="0"
+          value={minStock}
+          onChange={(e) => setMinStock(e.target.value)}
         />
         <div className="grid grid-cols-2 gap-4">
           <div>

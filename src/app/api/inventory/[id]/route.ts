@@ -87,6 +87,7 @@ export async function PUT(
       repairQty,
       repairResponsible,
       lostQty,
+      minStock,
     } = body;
 
     const previousStatus = existingItem.status;
@@ -111,6 +112,7 @@ export async function PUT(
         repairQty: repairQty !== undefined ? Number(repairQty) || 0 : undefined,
         repairResponsible: repairResponsible !== undefined ? repairResponsible : undefined,
         lostQty: lostQty !== undefined ? Number(lostQty) || 0 : undefined,
+        minStock: minStock !== undefined ? Math.max(0, Number(minStock) || 0) : undefined,
       },
       include: {
         assignedTo: {

@@ -1,0 +1,45 @@
+/**
+ * Permisos de gestión de inventario, bodega y taller.
+ * Dueño, Admin y Jefe tienen acceso completo; también los encargados de
+ * bodega/taller/inventario (por ejemplo Fatima González y José Marroquín)
+ * pueden gestionar desde WhatsApp y consultar reportes acotados con LUNA.
+ */
+
+export function normalizeAccessText(value: unknown): string {
+  return String(value ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  return ["DUENO", "ADMIN", "JEFE"].includes(String(role || "").toUpperCase());
+}
+
+export function canManageInventory(user: {
+  role?: string | null;
+  position?: string | null;
+  name?: string | null;
+}): boolean {
+  if (!user) return false;
+  if (isAdminRole(user.role)) return true;
+  const position = normalizeAccessText(user.position);
+  if (/(bodega|taller|inventario|almacen)/.test(position)) return true;
+  const name = normalizeAccessText(user.name);
+  if (name.includes("fatima") || name.includes("marroquin")) return true;
+  return false;
+}
+
+export function isWarehouseLead(user: {
+  role?: string | null;
+  position?: string | null;
+  name?: string | null;
+}): boolean {
+  if (!user) return false;
+  if (isAdminRole(user.role)) return true;
+  const position = normalizeAccessText(user.position);
+  if (position.includes("bodega") || position.includes("inventario") || position.includes("almacen")) return true;
+  const name = normalizeAccessText(user.name);
+  return name.includes("fatima");
+}

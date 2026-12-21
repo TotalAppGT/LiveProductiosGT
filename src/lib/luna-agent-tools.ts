@@ -8,6 +8,7 @@ import {
   type LiveBotCandidateFilters,
   type LiveBotPlazaKey,
 } from "@/lib/livebot-candidates";
+import { compareOrders } from "@/lib/order-compare";
 
 /**
  * Herramientas de solo lectura para el modo agente de LUNA.
@@ -306,6 +307,7 @@ async function inventoryTool(args: Record<string, unknown>): Promise<string> {
       location: true,
       notes: true,
       unitValue: true,
+      minStock: true,
     },
   });
   const search = normalize(str(args.buscar));
@@ -313,6 +315,8 @@ async function inventoryTool(args: Record<string, unknown>): Promise<string> {
   const bodega = normalize(str(args.bodega));
   const estado = normalize(str(args.estado));
   const soloDisponibles = args.solo_disponibles === true;
+  const soloEnTaller = args.solo_en_taller === true;
+  const soloPerdidos = args.solo_perdidos === true;
   const limite = clampInt(args.limite, 20, 1, 80);
 
   let totalUnits = 0;
@@ -339,6 +343,8 @@ async function inventoryTool(args: Record<string, unknown>): Promise<string> {
     if (bodega && !normalize(warehouse).includes(bodega)) continue;
     if (estado && normalize(item.status) !== estado && !normalize(item.status).includes(estado)) continue;
     if (soloDisponibles && (available <= 0 || ["EN_REPARACION", "PERDIDO"].includes(item.status))) continue;
+    if (soloEnTaller && (item.repairQty || 0) <= 0) continue;
+    if (soloPerdidos && (item.lostQty || 0) <= 0) continue;
     if (search) {
       const haystack = normalize([item.name, item.section, item.notes, item.category, warehouse].join(" "));
       if (!haystack.includes(search)) continue;
@@ -360,6 +366,8 @@ async function inventoryTool(args: Record<string, unknown>): Promise<string> {
     bodega ? `bodega: ${str(args.bodega)}` : "",
     estado ? `estado: ${str(args.estado)}` : "",
     soloDisponibles ? "solo disponibles" : "",
+    soloEnTaller ? "solo en taller (en reparación)" : "",
+    soloPerdidos ? "solo perdidos" : "",
   ].filter(Boolean).join("; ");
   if (filtersLabel) lines.push(`Filtros aplicados: ${filtersLabel}`);
 
@@ -375,7 +383,7 @@ async function inventoryTool(args: Record<string, unknown>): Promise<string> {
       for (const item of visible) {
         const available = Math.max(0, item.quantity - (item.repairQty || 0) - (item.lostQty || 0));
         lines.push(
-          `• ${item.name} | Cantidad: ${item.quantity} | Disponible: ${available} | Reparación: ${item.repairQty || 0} | Perdidas: ${item.lostQty || 0} | Estado: ${item.status} | Categoría: ${item.category} | Bodega: ${item.warehouse || item.location || "N/D"}${item.section ? ` | Sección: ${item.section}` : ""}${item.unitValue ? ` | Valor unit.: ${money(item.unitValue)}` : ""}`
+          `• ${item.name} | Cantidad: ${item.quantity} | Disponible: ${available} | Reparación: ${item.repairQty || 0} | Perdidas: ${item.lostQty || 0} | Estado: ${item.status} | Categoría: ${item.category} | Bodega: ${item.warehouse || item.location || "N/D"}${item.section ? ` | Sección: ${item.section}` : ""}${item.minStock > 0 ? ` | Stock mín.: ${item.minStock}` : ""}${item.unitValue ? ` | Valor unit.: ${money(item.unitValue)}` : ""}`
         );
       }
     }
@@ -1265,10 +1273,11 @@ async function generalReportTool(): Promise<string> {
     chargesGroup,
     vehiclesGroup,
     eventsUpcoming,
+    workshopGroups,
     lunaToday,
   ] = await Promise.all([
     prisma.inventoryItem.findMany({
-      select: { quantity: true, repairQty: true, lostQty: true, category: true, status: true },
+      select: { quantity: true, repairQty: true, lostQty: true, category: true, status: true, minStock: true },
     }),
     prisma.order.findMany({
       select: {
@@ -1327,6 +1336,7 @@ async function generalReportTool(): Promise<string> {
     prisma.internalCharge.groupBy({ by: ["status"], _count: { _all: true }, _sum: { amount: true } }),
     prisma.vehicle.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.event.count({ where: { date: { gte: todayStart } } }).catch(() => 0),
+    prisma.workshopItem.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.activity.count({ where: { action: "LUNA_CONSULTA", createdAt: { gte: todayStart } } }),
   ]);
 
@@ -1343,6 +1353,20 @@ async function generalReportTool(): Promise<string> {
     availableUnits += Math.max(0, item.quantity - (item.repairQty || 0) - (item.lostQty || 0));
     invByCategory.set(item.category, (invByCategory.get(item.category) || 0) + item.quantity);
   }
+  let consumablesTracked = 0;
+  let consumablesLow = 0;
+  for (const item of inventoryItems) {
+    if (item.category === "CONSUMIBLE" || (item.minStock || 0) > 0) {
+      consumablesTracked += 1;
+      if ((item.minStock || 0) > 0 && item.quantity <= (item.minStock || 0)) consumablesLow += 1;
+    }
+  }
+  const workshopCounts = new Map<string, number>();
+  for (const group of workshopGroups) workshopCounts.set(String(group.status), group._count._all);
+  const workshopOpen = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"].reduce(
+    (sum, key) => sum + (workshopCounts.get(key) || 0),
+    0
+  );
 
   // Cuadros y logística
   const ordersByStatus = new Map<string, number>();
@@ -1409,6 +1433,8 @@ async function generalReportTool(): Promise<string> {
     ``,
     `INVENTARIO: ${inventoryItems.length} registros | ${totalUnits} unidades | disponibles estimadas: ${availableUnits} | reparación: ${repairUnits} | perdidas: ${lostUnits}`,
     `  Por categoría: ${countMap(invByCategory)}`,
+    `TALLER: abiertos: ${workshopOpen} | ${countMap(workshopCounts) || "sin tickets"}`,
+    `CONSUMIBLES: ${consumablesTracked} ítems rastreados | stock bajo: ${consumablesLow}`,
     ``,
     `CUADROS / PEDIDOS: ${orders.length} en total | Por estado: ${countMap(ordersByStatus) || "sin cuadros"} | Esta semana (${weekStart} a ${weekEnd}): ${ordersThisWeek} | Próximos 7 días: ${ordersNext7}`,
     `LOGÍSTICA: completos: ${ordersCompletePlan} | incompletos: ${ordersIncompletePlan} | sin plan: ${ordersWithoutPlan}`,
@@ -1432,6 +1458,237 @@ async function generalReportTool(): Promise<string> {
     `EVENTOS: ${eventsUpcoming} próximos en el módulo Eventos`,
     `ACTIVIDAD: ${lunaToday} consultas de LUNA registradas hoy`,
   ];
+  return lines.join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* TALLER / REPARACIONES                                               */
+/* ------------------------------------------------------------------ */
+
+async function workshopTool(args: Record<string, unknown>): Promise<string> {
+  const estadoRaw = str(args.estado).toUpperCase();
+  const allowed = [
+    "PENDIENTE",
+    "EN_REVISION",
+    "EN_REPARACION",
+    "REPARADO",
+    "NO_REPARADO",
+    "POR_DESCARTAR",
+    "DESCARTADO",
+    "DEVUELTO_A_BODEGA",
+  ];
+  const estado = allowed.includes(estadoRaw) ? estadoRaw : "";
+  const search = normalize(str(args.buscar));
+  const soloAbiertos = args.solo_abiertos === true || (!estado && !search);
+  const limite = clampInt(args.limite, 20, 1, 60);
+
+  const where: Record<string, unknown> = {};
+  if (estado) where.status = estado;
+  else if (soloAbiertos) where.status = { notIn: ["DEVUELTO_A_BODEGA", "DESCARTADO"] };
+
+  const [tickets, statusGroups, invAgg] = await Promise.all([
+    prisma.workshopItem.findMany({
+      where: where as never,
+      orderBy: [{ updatedAt: "desc" }],
+      take: 300,
+      include: {
+        assignedTo: { select: { name: true } },
+        inventoryItem: { select: { name: true, quantity: true, repairQty: true, lostQty: true, warehouse: true } },
+      },
+    }),
+    prisma.workshopItem.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.inventoryItem.aggregate({ _sum: { quantity: true, repairQty: true, lostQty: true } }),
+  ]);
+
+  const filtered = search
+    ? tickets.filter((ticket) =>
+        normalize(
+          [ticket.itemName, ticket.inventoryItem?.name, ticket.issue, ticket.diagnostic, ticket.notes].join(" ")
+        ).includes(search)
+      )
+    : tickets;
+
+  const overall = statusGroups.map((group) => `${group.status}: ${group._count._all}`).join(" | ");
+  const lines = [
+    `--- TALLER / REPARACIONES ---`,
+    `Inventario: ${invAgg._sum.quantity || 0} u disponibles | ${invAgg._sum.repairQty || 0} u en taller (en reparación) | ${invAgg._sum.lostQty || 0} u perdidas`,
+    `Tickets por estado (todos): ${overall || "sin tickets"}`,
+    `Consulta: ${estado ? `estado ${estado}` : soloAbiertos ? "solo abiertos" : "todos"}${search ? `; búsqueda: "${str(args.buscar)}"` : ""} → ${filtered.length} ticket(s)`,
+  ];
+  if (!filtered.length) {
+    lines.push("No hay tickets de taller con esos criterios.");
+    return lines.join("\n");
+  }
+  const groups = new Map<string, number>();
+  for (const ticket of filtered) groups.set(ticket.status, (groups.get(ticket.status) || 0) + 1);
+  lines.push(`En esta consulta: ${Array.from(groups).map(([key, value]) => `${key}: ${value}`).join(" | ")}`);
+
+  const visible = filtered.slice(0, limite);
+  const now = Date.now();
+  for (const ticket of visible) {
+    const remaining = Math.max(0, ticket.quantity - (ticket.returnedQty || 0));
+    const days = ticket.deliveredAt
+      ? Math.max(0, Math.floor((now - new Date(ticket.deliveredAt).getTime()) / 86400000))
+      : 0;
+    lines.push(
+      `• ${ticket.itemName} x${remaining} (total ${ticket.quantity}, devuelto ${ticket.returnedQty || 0}) | Estado: ${ticket.status} | Técnico: ${ticket.assignedTo?.name || "Sin asignar"} | Entrega: ${formatDate(ticket.deliveredAt)} (${days} días) | Problema: ${trimText(ticket.issue, 100)}${ticket.diagnostic ? ` | Diagnóstico: ${trimText(ticket.diagnostic, 80)}` : ""}${ticket.partName ? ` | Repuesto: ${ticket.partName} (${ticket.partStatus})` : ""}${ticket.inventoryItem ? ` | Inventario: ${ticket.inventoryItem.name} (disp ${ticket.inventoryItem.quantity}, taller ${ticket.inventoryItem.repairQty})` : ""}${ticket.notes ? ` | Notas: ${trimText(ticket.notes, 100)}` : ""}`
+    );
+  }
+  if (filtered.length > visible.length) {
+    lines.push(`Mostrando ${visible.length} de ${filtered.length} tickets; filtra por estado o búsqueda para acotar.`);
+  }
+  return lines.join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* CONSUMIBLES Y STOCK MÍNIMO                                          */
+/* ------------------------------------------------------------------ */
+
+async function consumablesTool(args: Record<string, unknown>): Promise<string> {
+  const soloBajos = args.solo_bajos === true;
+  const search = normalize(str(args.buscar));
+  const limite = clampInt(args.limite, 30, 1, 80);
+  const items = await prisma.inventoryItem.findMany({
+    where: { OR: [{ category: "CONSUMIBLE" }, { minStock: { gt: 0 } }] },
+    orderBy: { name: "asc" },
+    select: {
+      name: true,
+      section: true,
+      category: true,
+      quantity: true,
+      repairQty: true,
+      lostQty: true,
+      minStock: true,
+      warehouse: true,
+      location: true,
+    },
+  });
+  const filtered = search
+    ? items.filter((item) => normalize([item.name, item.section, item.category].join(" ")).includes(search))
+    : items;
+  const low = filtered.filter((item) => item.minStock > 0 && item.quantity <= item.minStock);
+  const visible = soloBajos ? low : filtered;
+  const totalUnits = filtered.reduce((sum, item) => sum + item.quantity, 0);
+  const lines = [
+    `--- CONSUMIBLES Y STOCK MÍNIMO ---`,
+    `Ítems rastreados (categoría CONSUMIBLE o con stock mínimo): ${filtered.length} | Unidades: ${totalUnits} | En stock bajo: ${low.length} | Sin mínimo configurado: ${filtered.filter((item) => item.minStock <= 0).length}`,
+  ];
+  if (search) lines.push(`Búsqueda: "${str(args.buscar)}"`);
+  if (!visible.length) {
+    lines.push(
+      soloBajos
+        ? "No hay consumibles por debajo o iguales al stock mínimo."
+        : "No hay consumibles registrados (marca ítems como CONSUMIBLE o asígnales stock mínimo)."
+    );
+    return lines.join("\n");
+  }
+  if (visible.length > limite) lines.push(`Mostrando ${limite} de ${visible.length}.`);
+  for (const item of visible.slice(0, limite)) {
+    const status = item.minStock > 0 ? (item.quantity <= item.minStock ? "STOCK BAJO" : "OK") : "SIN MÍNIMO";
+    lines.push(
+      `• ${item.name} | Cantidad: ${item.quantity} | Mínimo: ${item.minStock || 0} | ${status} | Categoría: ${item.category} | Bodega: ${item.warehouse || item.location || "N/D"}${item.section ? ` | Sección: ${item.section}` : ""}`
+    );
+  }
+  return lines.join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* ANÁLISIS DE CUADROS: TRASIEGOS, RENTA/COMPRA, RETORNOS              */
+/* ------------------------------------------------------------------ */
+
+async function orderAnalysisTool(args: Record<string, unknown>): Promise<string> {
+  const numerosRaw = Array.isArray(args.numeros)
+    ? args.numeros
+    : str(args.numeros)
+      ? str(args.numeros).split(/[,\s]+/)
+      : [];
+  const numeros = numerosRaw.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
+  const range = rangeFromArgs(args);
+  const dateRange = prismaDateRange(range.from, range.to);
+
+  const orders = await prisma.order.findMany({
+    where: {
+      ...(numeros.length ? { orderNumber: { in: numeros } } : {}),
+      ...(dateRange ? { eventDate: dateRange } : {}),
+    } as never,
+    orderBy: [{ eventDate: "asc" }, { orderNumber: "asc" }],
+    select: { id: true, orderNumber: true, eventName: true, eventDate: true },
+    take: 12,
+  });
+  if (!orders.length) {
+    return `No encontré cuadros${numeros.length ? ` con números ${numeros.join(", ")}` : range.from || range.to ? ` en el rango ${range.label}` : ""}.`;
+  }
+
+  const data = await compareOrders(orders.map((order) => order.id));
+  const lines = [`--- ANÁLISIS DE CUADROS: TRASIEGOS, RENTA/COMPRA Y RETORNOS ---`];
+
+  if (data.mode === "pair") {
+    lines.push(
+      `Cuadros: #${data.source.orderNumber} ${data.source.eventName} (${formatDate(data.source.eventDate)}) → #${data.target.orderNumber} ${data.target.eventName} (${formatDate(data.target.eventDate)})`
+    );
+    if (data.directionWarning) lines.push(`Advertencia: ${data.directionWarning}`);
+    lines.push(
+      `Necesidad origen: ${data.totals.source} u | Inventario usado en destino: ${data.totals.targetFromStock} u (${data.totals.pctStockTarget}%) | Trasiego/reutilización: ${data.totals.transfer} u (${data.totals.pctTransferTarget}%) | Renta/compra: ${data.totals.targetShort} u (${data.totals.pctShortTarget}%) | Regresa a bodega: ${data.totals.returnQty} u (${data.totals.pctReturnSource}%)`
+    );
+    const transfers = data.rows.filter((row) => row.transfer > 0).sort((a, b) => b.transfer - a.transfer).slice(0, 20);
+    if (transfers.length) {
+      lines.push(`TRASIEGOS (${transfers.length} ítems):`);
+      for (const row of transfers) {
+        lines.push(`• ${row.transfer} × ${row.name} | ${data.source.eventName} → ${data.target.eventName}`);
+      }
+    } else {
+      lines.push("TRASIEGOS: no se requieren traslados entre estos cuadros.");
+    }
+    const shorts = data.rows.filter((row) => row.targetShort > 0).sort((a, b) => b.targetShort - a.targetShort).slice(0, 15);
+    if (shorts.length) {
+      lines.push("FALTANTES PARA RENTA/COMPRA:");
+      for (const row of shorts) lines.push(`• ${row.targetShort} × ${row.name} | Inventario en bodega: ${row.bodega}`);
+    }
+    const returns = data.rows.filter((row) => row.returnQty > 0).sort((a, b) => b.returnQty - a.returnQty).slice(0, 10);
+    if (returns.length) {
+      lines.push("REGRESAN A BODEGA (origen):");
+      for (const row of returns) lines.push(`• ${row.returnQty} × ${row.name}`);
+    }
+  } else {
+    lines.push(
+      `Cuadros analizados (${data.events.length}): ${data.events.map((event) => `#${event.orderNumber} ${event.eventName} (${formatDate(event.eventDate)})`).join(" ; ")}`
+    );
+    lines.push(
+      `Totales: necesidad ${data.totals.need} u | inventario usado ${data.totals.fromStock} u (${data.totals.pctFromStock}%) | trasiego/reutilización ${data.totals.reuse} u (${data.totals.pctReuse}%) | renta/compra ${data.totals.short} u (${data.totals.pctShort}%) | regresan a bodega ${data.totals.returnQty} u (${data.totals.pctReturn}%) | cobertura ${data.totals.coverage}%`
+    );
+    lines.push("RESUMEN POR CUADRO:");
+    for (const event of data.events) {
+      lines.push(
+        `• #${event.orderNumber} ${event.eventName} | necesita ${event.need} | inventario ${event.fromStock} | trasiego ${event.reuse} | renta/compra ${event.short} | regresa ${event.returnQty} | cobertura ${event.coverage}%`
+      );
+    }
+    const transferLines: string[] = [];
+    for (const item of data.items) {
+      for (const transfer of item.transfers) {
+        transferLines.push(`• ${transfer.qty} × ${item.name}: cuadro #${transfer.fromOrder} → cuadro #${transfer.toOrder}`);
+      }
+    }
+    if (transferLines.length) {
+      lines.push(`TRASIEGOS (${transferLines.length} traslados):`);
+      lines.push(...transferLines.slice(0, 20));
+      if (transferLines.length > 20) lines.push(`... y ${transferLines.length - 20} traslados más.`);
+    } else {
+      lines.push("TRASIEGOS: no hay traslados/reutilización calculados para estos cuadros.");
+    }
+    const shorts = data.items.filter((item) => item.totalShort > 0).sort((a, b) => b.totalShort - a.totalShort).slice(0, 15);
+    if (shorts.length) {
+      lines.push("FALTANTES PARA RENTA/COMPRA:");
+      for (const item of shorts) lines.push(`• ${item.totalShort} × ${item.name} | Inventario en bodega: ${item.bodega}`);
+    } else {
+      lines.push("RENTA/COMPRA: no hay faltantes; el inventario y los trasiegos cubren la necesidad.");
+    }
+    const returns = data.items.filter((item) => item.totalReturn > 0).sort((a, b) => b.totalReturn - a.totalReturn).slice(0, 10);
+    if (returns.length) {
+      lines.push("REGRESAN A BODEGA:");
+      for (const item of returns) lines.push(`• ${item.totalReturn} × ${item.name}`);
+    }
+  }
+
   return lines.join("\n");
 }
 
@@ -1493,7 +1750,69 @@ export const LUNA_AGENT_TOOLS: LunaToolDefinition[] = [
           bodega: { type: "string", description: "Nombre o parte del nombre de la bodega/ubicación (ej. Cristo Rey, Casa Nómada)." },
           estado: { type: "string", description: "Estado del inventario: DISPONIBLE, ASIGNADO, EN_REPARACION, PERDIDO, DANADO, PENDIENTE, POR_RECIBIR." },
           solo_disponibles: { type: "boolean", description: "true para mostrar solo equipos con unidades disponibles y que no estén en reparación o perdidos." },
+          solo_en_taller: { type: "boolean", description: "true para mostrar solo equipos que tienen unidades en taller / en reparación (repairQty > 0)." },
+          solo_perdidos: { type: "boolean", description: "true para mostrar solo equipos con unidades perdidas (lostQty > 0)." },
           limite: { type: "number", description: "Máximo de equipos a listar (1 a 80, por defecto 20)." },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "taller",
+      description:
+        "Consulta los tickets de taller y reparaciones: equipos en reparación, revisión, reparados esperando devolución, no reparados, por descartar, devueltos a bodega, técnico asignado, días en taller, problema, diagnóstico, repuestos y vínculo con inventario. También resume cuántas unidades hay en taller (repairQty) y perdidas (lostQty). Úsala para 'cómo está el taller', 'qué equipos están en reparación', 'qué falta reponer', 'qué está no reparado'.",
+      parameters: {
+        type: "object",
+        properties: {
+          estado: {
+            type: "string",
+            enum: ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR", "DESCARTADO", "DEVUELTO_A_BODEGA"],
+            description: "Filtra los tickets por estado.",
+          },
+          buscar: { type: "string", description: "Texto para buscar por equipo, problema, diagnóstico o notas." },
+          solo_abiertos: { type: "boolean", description: "true para ver solo tickets abiertos (por defecto si no se indica estado ni búsqueda)." },
+          limite: { type: "number", description: "Máximo de tickets a listar (1 a 60, por defecto 20)." },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "consumibles",
+      description:
+        "Consulta los consumibles y su stock mínimo: ítems de categoría CONSUMIBLE o con stock mínimo configurado, unidades disponibles, mínimo, estado (STOCK BAJO / OK / SIN MÍNIMO) y bodega. Úsala para 'cómo están los consumibles', 'qué consumibles están bajos', 'qué falta comprar de limpieza/consumibles'.",
+      parameters: {
+        type: "object",
+        properties: {
+          solo_bajos: { type: "boolean", description: "true para listar solo los consumibles en stock bajo (cantidad <= mínimo)." },
+          buscar: { type: "string", description: "Texto para buscar por nombre, sección o categoría." },
+          limite: { type: "number", description: "Máximo de ítems a listar (1 a 80, por defecto 30)." },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cuadros_analisis",
+      description:
+        "Analiza uno o varios cuadros (pedidos) comparando necesidad vs inventario: calcula inventario usado, trasiegos/reutilización entre cuadros, faltantes para renta/compra (compra/venta), equipo que regresa a bodega y cobertura. Usa números de cuadro (ej. [16,17]) o rango de fechas de evento (desde/hasta). Sin filtros analiza los últimos cuadros registrados. Úsala para 'reporte de trasiegos', 'qué hay que rentar o comprar para los cuadros', 'análisis de cuadros'.",
+      parameters: {
+        type: "object",
+        properties: {
+          numeros: {
+            type: "array",
+            items: { type: "number" },
+            description: "Números de cuadro a analizar (ej. [16, 17]). Máximo 12.",
+          },
+          desde: { type: "string", description: "Fecha inicial del evento en formato YYYY-MM-DD." },
+          hasta: { type: "string", description: "Fecha final del evento en formato YYYY-MM-DD." },
         },
         additionalProperties: false,
       },
@@ -1681,8 +2000,14 @@ export async function executeLunaTool(name: string, rawArgs: unknown): Promise<L
         return { tool: name, text: await candidatesTool(args) };
       case "inventario":
         return { tool: name, text: await inventoryTool(args) };
+      case "taller":
+        return { tool: name, text: await workshopTool(args) };
+      case "consumibles":
+        return { tool: name, text: await consumablesTool(args) };
       case "cuadros":
         return { tool: name, text: await ordersTool(args) };
+      case "cuadros_analisis":
+        return { tool: name, text: await orderAnalysisTool(args) };
       case "logistica":
         return { tool: name, text: await logisticsTool(args) };
       case "cotizaciones":

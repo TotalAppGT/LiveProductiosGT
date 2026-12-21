@@ -10,6 +10,8 @@ import { getGuatemalaWallClock, gtStartOfToday, gtEndOfToday, applyGuatemalaTime
 import { saveTaskView, getTaskViewIds } from "@/lib/pending-view";
 import { sendLUNAUpdateBroadcast } from "@/lib/broadcast";
 import { runDataFix } from "@/lib/data-fix";
+import { canManageInventory } from "@/lib/inventory-access";
+import { handleInventoryWhatsApp, inventoryWhatsAppHelp, isInventoryIntent } from "@/lib/inventory-whatsapp";
 
 const conversations = new Map<string, { state: string; data: any; expires: number }>();
 
@@ -57,8 +59,8 @@ function getConversation(phone: string) {
   return conv;
 }
 
-function setConversation(phone: string, state: string, data: any) {
-  const expires = Date.now() + 300000;
+function setConversation(phone: string, state: string, data: any, ttlMs = 300000) {
+  const expires = Date.now() + ttlMs;
   conversations.set(phone, { state, data, expires });
   prisma.whatsAppConversation.upsert({
     where: { phone },
@@ -134,6 +136,48 @@ async function transcribeAudio(mediaId: string): Promise<string | null> {
     return whisperData.text || null;
   } catch (error) {
     console.error("transcribeAudio error:", error);
+    return null;
+  }
+}
+
+async function saveWhatsAppPhoto(mediaId: string): Promise<string | null> {
+  try {
+    const config = await prisma.whatsAppConfig.findFirst({
+      orderBy: { updatedAt: "desc" },
+    });
+    if (!config?.accessToken) return null;
+
+    const mediaRes = await fetch(`https://graph.facebook.com/v22.0/${mediaId}`, {
+      headers: { Authorization: `Bearer ${config.accessToken}` },
+    });
+    const mediaData = (await mediaRes.json()) as {
+      url?: string;
+      mime_type?: string;
+      error?: { message?: string };
+    };
+    if (!mediaData.url) {
+      console.error("WhatsApp image URL error:", mediaData.error?.message);
+      return null;
+    }
+    const imageRes = await fetch(mediaData.url, {
+      headers: { Authorization: `Bearer ${config.accessToken}` },
+    });
+    if (!imageRes.ok) return null;
+    const buffer = Buffer.from(await imageRes.arrayBuffer());
+    if (!buffer.length) return null;
+    if (buffer.length > 6 * 1024 * 1024) return null;
+    const mime = (imageRes.headers.get("content-type") || mediaData.mime_type || "image/jpeg").split(";")[0].trim();
+    if (!mime.startsWith("image/")) return null;
+    const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+    try {
+      const uploaded = await uploadFile(buffer, buildKey("inventario/whatsapp", `foto-${Date.now()}.${ext}`), mime);
+      return uploaded.url;
+    } catch {
+      // Si R2 no está disponible, se conserva como data URL en la bitácora.
+      return `data:${mime};base64,${buffer.toString("base64")}`;
+    }
+  } catch (error) {
+    console.error("saveWhatsAppPhoto error:", error);
     return null;
   }
 }
@@ -1405,7 +1449,7 @@ async function createReminderFromText(
 
 async function handleCommand(
   command: string,
-  user: { id: string; name: string; role: string },
+  user: { id: string; name: string; role: string; position?: string | null },
   fromNumber?: string
 ): Promise<string | null> {
   const cmd = command.toLowerCase().trim().replace(/[áéíóúñ]/g, (c: string) => ({ á: "a", é: "e", í: "i", ó: "o", ú: "u", ñ: "n" }[c] || c));
@@ -2323,15 +2367,13 @@ async function handleCommand(
   }
 
   if (cmd === "bodegas" || cmd === "stock" || cmd === "stock por bodega" || cmd === "inventario por bodega") {
-    const isAdmin = user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE";
-    if (!isAdmin) return "El stock por bodega está disponible para dueños, administradores y jefes.";
+    if (!canManageInventory(user)) return "El stock por bodega está disponible para bodega, taller, dueños, administradores y jefes.";
     const { buildWarehouseSummary } = await import("@/lib/logistics-insights");
     return await buildWarehouseSummary();
   }
 
   if (cmd === "movimientos" || cmd === "movimientos bodega" || cmd === "logistica bodega" || cmd === "movimiento") {
-    const isAdmin = user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE";
-    if (!isAdmin) return "Los movimientos están disponibles para dueños, administradores y jefes.";
+    if (!canManageInventory(user)) return "Los movimientos están disponibles para bodega, taller, dueños, administradores y jefes.";
     const { buildMovementsSummary } = await import("@/lib/logistics-insights");
     return await buildMovementsSummary();
   }
@@ -2351,10 +2393,9 @@ async function handleCommand(
   }
 
   if (cmd === "inventario" || cmd.startsWith("inventario ")) {
-    const isAdmin = user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE";
-    if (!isAdmin) return "El inventario solo está disponible para dueños, administradores y jefes.";
+    if (!canManageInventory(user)) return "El inventario está disponible para bodega, taller, dueños, administradores y jefes.";
 
-    const filter = cmd.replace("inventario", "").trim().toLowerCase();
+    const filter = cmd.replace(/^inventario\s*/i, "").trim().toLowerCase();
     const categoryMap: Record<string, string> = {
       sonido: "AUDIO", audio: "AUDIO", bocina: "AUDIO", parlante: "AUDIO", microfono: "AUDIO", micro: "AUDIO",
       iluminacion: "ILUMINACION", luz: "ILUMINACION", luces: "ILUMINACION", lampara: "ILUMINACION", led: "ILUMINACION",
@@ -2362,8 +2403,14 @@ async function handleCommand(
       cableado: "CABLEADO", cable: "CABLEADO", cables: "CABLEADO",
       mobiliario: "MOBILIARIO", mesa: "MOBILIARIO", silla: "MOBILIARIO", tarima: "MOBILIARIO", escenario: "MOBILIARIO",
       herramienta: "HERRAMIENTA", herramientas: "HERRAMIENTA",
+      consumible: "CONSUMIBLE", consumibles: "CONSUMIBLE",
     };
-    const where: any = filter ? { category: categoryMap[filter] || filter.toUpperCase().replace(/[ÁÉÍÓÚ]/g, (c: string) => ({ Á: "A", É: "E", Í: "I", Ó: "O", Ú: "U" }[c] || c)) } : {};
+    const mappedCategory = categoryMap[filter];
+    const where: any = filter
+      ? mappedCategory
+        ? { category: mappedCategory }
+        : { OR: [{ name: { contains: filter, mode: "insensitive" } }, { section: { contains: filter, mode: "insensitive" } }] }
+      : {};
 
     const items = await prisma.inventoryItem.findMany({
       where,
@@ -2448,6 +2495,10 @@ async function handleCommand(
       return `${medal} *${r.name}* (${r.role})\n  ✅ ${r.completedTasks}/${r.totalTasks} tareas (${r.compliancePercent}%) | Accesos hoy: ${r.accessCount} | Score: ${r.score}`;
     });
     return `🏆 *Ranking de Cumplimiento*\n\n${lines.join("\n\n")}`;
+  }
+
+  if (cmd === "taller ayuda" || cmd === "ayuda taller" || cmd === "ayuda inventario" || cmd === "ayuda bodega" || (cmd === "ayuda" && user.role === "EMPLEADO" && canManageInventory(user))) {
+    return inventoryWhatsAppHelp(user) || "Esta ayuda es para encargados de bodega y taller.";
   }
 
   if (cmd === "ayuda") {
@@ -2998,6 +3049,7 @@ function isKnownCommand(text: string): boolean {
     "inventario", "vehiculos", "vehículos", "cobros", "empleados", "personal",
     "cuadro", "cuadros", "logistica", "logística", "faltantes", "me falta", "que comprar", "qué comprar",
     "bodegas", "stock", "movimientos", "duplicados", "alinear", "descripciones",
+    "taller", "consumibles", "consumir", "minimo", "taller ayuda", "ayuda taller",
     "sugerencias", "recomendaciones", "recomiendame", "recomiéndame", "luna recomienda", "que hago",
     "entrada", "salida", "llegue", "llegué", "asistencia", "mi asistencia", "marcar",
     "compra", "comprar", "compras", "comprado", "agrega compra", "agregar compra",
@@ -3166,6 +3218,106 @@ export async function POST(request: NextRequest) {
                   }
                   await sendMessage(fromNumber, res.message).catch(() => {});
                   continue;
+                } else if (messageType === "image" && message.image?.id) {
+                  try {
+                    const normalizedImgFrom = normalizeGTPhone(fromNumber);
+                    const normalizedImgDigits = normalizedImgFrom.replace(/\D/g, "");
+                    const imgUser = await prisma.user.findFirst({
+                      where: {
+                        OR: [
+                          { whatsappNumber: normalizedImgFrom },
+                          { whatsappNumber: normalizedImgDigits },
+                          { whatsappNumber: fromNumber },
+                          { phone: normalizedImgFrom },
+                          { phone: normalizedImgDigits },
+                          { phone: fromNumber },
+                        ],
+                      },
+                      select: { id: true, name: true, role: true, position: true, whatsappNumber: true, phone: true },
+                    });
+                    if (!imgUser) {
+                      await sendMessage(
+                        fromNumber,
+                        "Hola, tu número no está registrado en el sistema de Live Productions. Pide a un administrador que te agregue."
+                      ).catch(() => {});
+                      continue;
+                    }
+                    prisma.user.update({ where: { id: imgUser.id }, data: { lastInboundAt: new Date() } }).catch(() => {});
+                    if (!canManageInventory(imgUser)) {
+                      await sendMessage(
+                        fromNumber,
+                        "📷 Recibí tu imagen, pero por ahora solo proceso fotos de inventario y taller desde cuentas de bodega/taller o administración.\n\nEscribime un mensaje de texto y con gusto te ayudo."
+                      ).catch(() => {});
+                      continue;
+                    }
+                    const savedUrl = await saveWhatsAppPhoto(message.image.id);
+                    if (!savedUrl) {
+                      await sendMessage(
+                        fromNumber,
+                        "⚠️ No pude descargar la foto (puede ser muy pesada o haber expirado). Probá enviarla de nuevo o escribime el movimiento sin foto."
+                      ).catch(() => {});
+                      continue;
+                    }
+                    await loadConversation(normalizedImgFrom);
+                    const imgConv = getConversation(normalizedImgFrom);
+                    const pending = imgConv?.state === "inv_photo" && Array.isArray(imgConv.data?.photos)
+                      ? (imgConv.data.photos as string[])
+                      : [];
+                    const photos = [...pending, savedUrl].slice(-4);
+                    const caption = String(message.image.caption || "").trim();
+                    if (caption && isInventoryIntent(caption)) {
+                      const reply = await handleInventoryWhatsApp({
+                        user: imgUser,
+                        text: caption,
+                        photos,
+                        fromNumber,
+                      });
+                      if (reply) {
+                        clearConversation(normalizedImgFrom);
+                        await sendMessageChunked(fromNumber, reply);
+                        await prisma.whatsAppMessage.create({
+                          data: { userId: imgUser.id, toNumber: fromNumber, message: `[RECIBIDO IMAGEN] ${caption}`, type: "CHAT", status: "DELIVERED" },
+                        }).catch(() => {});
+                        await prisma.whatsAppMessage.create({
+                          data: { userId: imgUser.id, toNumber: fromNumber, message: `[RESPUESTA COMANDO] ${reply.slice(0, 1200)}`, type: "CHAT", status: "SENT" },
+                        }).catch(() => {});
+                        await prisma.activity.create({
+                          data: {
+                            userId: imgUser.id,
+                            action: "WHATSAPP_COMMAND",
+                            resource: "WHATSAPP",
+                            details: `Inventario/taller (foto+texto): "${caption.slice(0, 100)}" por ${imgUser.name}`,
+                          },
+                        }).catch(() => {});
+                        continue;
+                      }
+                    }
+                    setConversation(normalizedImgFrom, "inv_photo", { photos, hint: caption || "" }, 15 * 60 * 1000);
+                    const tip = caption ? `\n📝 Tengo anotado: “${caption.slice(0, 120)}”` : "";
+                    const confirm =
+                      `📷 *Foto recibida* (${photos.length}/4).${tip}\n\n` +
+                      "Ahora escribime qué pasó, por ejemplo:\n" +
+                      "• *enviar a taller 1 máquina de humo a José por no calienta*\n" +
+                      "• *devolver de taller 1 máquina de humo reparada*\n" +
+                      "• *devolver de taller máquina de humo no reparado, falta repuesto*\n" +
+                      "• *consumir 2 cinta ducto*\n\n" +
+                      "La foto queda adjunta como evidencia en la bitácora.";
+                    await sendMessage(fromNumber, confirm).catch(() => {});
+                    await prisma.whatsAppMessage.create({
+                      data: { userId: imgUser.id, toNumber: fromNumber, message: `[RECIBIDO IMAGEN] ${caption || "sin texto"}`, type: "CHAT", status: "DELIVERED" },
+                    }).catch(() => {});
+                    await prisma.whatsAppMessage.create({
+                      data: { userId: imgUser.id, toNumber: fromNumber, message: `[RESPUESTA COMANDO] ${confirm.slice(0, 1200)}`, type: "CHAT", status: "SENT" },
+                    }).catch(() => {});
+                    continue;
+                  } catch (error) {
+                    console.error("Error procesando imagen de WhatsApp:", error);
+                    await sendMessage(
+                      fromNumber,
+                      "⚠️ No pude procesar la imagen. Intentá de nuevo o escribime el movimiento en texto."
+                    ).catch(() => {});
+                    continue;
+                  }
                 } else {
                   const mediaTypeLabels: Record<string, string> = {
                     audio: "audio",
@@ -3223,7 +3375,7 @@ export async function POST(request: NextRequest) {
                       { phone: fromNumber },
                     ],
                   },
-                  select: { id: true, name: true, role: true, whatsappNumber: true },
+                  select: { id: true, name: true, role: true, position: true, whatsappNumber: true },
                 });
 
                 if (user) {
@@ -3234,6 +3386,43 @@ export async function POST(request: NextRequest) {
 
                   await loadConversation(normalizedFrom);
                   const conv = getConversation(normalizedFrom);
+
+                  // Inventario / taller por WhatsApp (con fotos pendientes de la conversación).
+                  if (canManageInventory(user) && isInventoryIntent(text)) {
+                    const pendingPhotos =
+                      conv?.state === "inv_photo" && Array.isArray(conv.data?.photos)
+                        ? (conv.data.photos as string[])
+                        : [];
+                    const invReply = await handleInventoryWhatsApp({
+                      user,
+                      text,
+                      photos: pendingPhotos,
+                      fromNumber,
+                    });
+                    if (invReply) {
+                      if (conv) clearConversation(normalizedFrom);
+                      const sentOk = await sendMessageChunked(fromNumber, invReply);
+                      await prisma.whatsAppMessage.create({
+                        data: { userId: user.id, toNumber: fromNumber, message: `[RECIBIDO] ${text}`, type: "CHAT", status: "DELIVERED" },
+                      }).catch(() => {});
+                      await prisma.whatsAppMessage.create({
+                        data: { userId: user.id, toNumber: fromNumber, message: `[RESPUESTA COMANDO] ${invReply.slice(0, 1200)}`, type: "CHAT", status: sentOk ? "SENT" : "FAILED" },
+                      }).catch(() => {});
+                      await prisma.activity.create({
+                        data: {
+                          userId: user.id,
+                          action: "WHATSAPP_COMMAND",
+                          resource: "WHATSAPP",
+                          details: `Inventario/taller por WhatsApp: "${text.slice(0, 100)}" por ${user.name}`,
+                        },
+                      }).catch(() => {});
+                      return NextResponse.json(
+                        { success: true, message: "Webhook procesado exitosamente" },
+                        { status: 200 }
+                      );
+                    }
+                  }
+
                   const isBareNumber = /^\d+$/.test(text.toLowerCase().trim());
 
                   if (conv && isKnownCommand(text) && !isBareNumber) {

@@ -204,6 +204,7 @@ export interface InventoryItem {
   repairQty?: number;
   repairResponsible?: string | null;
   lostQty?: number;
+  minStock?: number;
   assignedToId?: string | null;
   status: InventoryStatus;
   location: InventoryLocation;

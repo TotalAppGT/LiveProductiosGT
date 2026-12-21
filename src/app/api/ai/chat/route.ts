@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
 
       const user = await prisma.user.findUnique({
         where: { id: auth.payload.userId },
-        select: { id: true, name: true, role: true },
+        select: { id: true, name: true, role: true, position: true },
       });
       const history = Array.isArray(body.history)
         ? body.history.map((item: unknown) => String(item || "")).filter(Boolean).slice(-6)
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
       if (user) {
         try {
           const agent = await runLunaAgent({
-            user: { id: user.id, name: user.name, role: user.role },
+            user: { id: user.id, name: user.name, role: user.role, position: user.position },
             message: String(body.message || ""),
             channel: "ADMIN_CHAT",
             conversation,

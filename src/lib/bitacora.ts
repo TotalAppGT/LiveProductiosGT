@@ -35,6 +35,8 @@ export const BITACORA_LABELS: Record<string, string> = {
   RECHAZO: "Rechazo admin",
   FOTO: "Foto de inventario",
   AJUSTE: "Ajuste de inventario",
+  CONSUMO: "Consumo de consumible",
+  NO_REPARADO: "Equipo no reparado",
 };
 
 export function parseRange(from?: string | null, to?: string | null) {

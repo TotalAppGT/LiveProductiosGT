@@ -6,7 +6,7 @@ import { logBitacora } from "@/lib/bitacora";
 import { DEFAULT_WAREHOUSE } from "@/lib/inventory";
 import { returnWorkshopToBodega } from "@/lib/workshop-return";
 
-const OPEN_FOR_CANCEL = ["EN_REVISION", "EN_REPARACION", "REPARADO", "POR_DESCARTAR"];
+const OPEN_FOR_CANCEL = ["EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"];
 
 export async function PUT(
   request: NextRequest,
@@ -140,6 +140,36 @@ export async function PUT(
       });
       const updated = await prisma.workshopItem.update({ where: { id }, data });
       return NextResponse.json({ success: true, data: updated, message: "Solicitud de descarte enviada a aprobación." });
+    }
+
+    // No reparado: el equipo sigue contando como en taller (no vuelve a disponible).
+    if (status === "NO_REPARADO") {
+      data.status = "NO_REPARADO";
+      data.receptionAt = new Date();
+      data.receivedById = receivedById || auth.payload.userId;
+      if (Array.isArray(receptionPhotos)) {
+        data.receptionPhotos = [...(current.receptionPhotos || []), ...receptionPhotos];
+      }
+      data.notes = [current.notes, `No reparado${notes ? `: ${notes}` : ""}`].filter(Boolean).join(" | ");
+      const updated = await prisma.workshopItem.update({ where: { id }, data });
+      await logBitacora({
+        type: "NO_REPARADO",
+        itemName: current.itemName,
+        quantity: current.quantity,
+        inventoryItemId: current.inventoryItemId,
+        workshopItemId: current.id,
+        userId: auth.payload.userId,
+        fromWarehouse: "Taller",
+        toWarehouse: "Taller",
+        notes: `Marcado como NO reparado${notes ? `: ${notes}` : ""}`,
+        photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
+        toStatus: "NO_REPARADO",
+      });
+      return NextResponse.json({
+        success: true,
+        data: updated,
+        message: "Marcado como no reparado. Sigue en taller hasta repararlo o darlo de baja.",
+      });
     }
 
     // Devolución a bodega: mueve a disponible SOLO las unidades que están en

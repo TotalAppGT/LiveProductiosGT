@@ -336,6 +336,7 @@ model InventoryItem {
   repairQty     Int               @default(0)
   repairResponsible String?
   lostQty       Int               @default(0)
+  minStock      Int               @default(0)
   unitValue     Decimal?          @db.Decimal(10, 2)
   assignedToId  String?
   status        InventoryStatus   @default(DISPONIBLE)

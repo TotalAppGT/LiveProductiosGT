@@ -5,6 +5,7 @@ import { sendMessage } from "@/lib/whatsapp";
 import { gtStartOfToday, gtEndOfToday, ACCESS_ACTIONS } from "@/lib/task-utils";
 import { getLunaToolsContext } from "@/lib/luna-tools";
 import { LUNA_AGENT_TOOLS, executeLunaTool } from "@/lib/luna-agent-tools";
+import { canManageInventory } from "@/lib/inventory-access";
 
 function formatWhatsAppReply(text: string): string {
   return String(text || "")
@@ -881,8 +882,19 @@ export type LunaAgentResult = {
   tools: string[];
 };
 
+const INVENTORY_MANAGER_ALLOWED_TOOLS = new Set([
+  "inventario",
+  "taller",
+  "consumibles",
+  "cuadros_analisis",
+  "cuadros",
+  "logistica",
+  "buscar",
+  "actividad",
+]);
+
 export async function runLunaAgent(input: {
-  user: { id: string; name: string; role: string };
+  user: { id: string; name: string; role: string; position?: string | null };
   message: string;
   channel: "WHATSAPP" | "ADMIN_CHAT";
   conversation?: Array<{ role: "user" | "assistant"; content: string }>;
@@ -890,7 +902,9 @@ export async function runLunaAgent(input: {
   maxRounds?: number;
 }): Promise<LunaAgentResult> {
   const role = String(input.user.role || "").toUpperCase();
-  if (!["DUENO", "ADMIN", "JEFE"].includes(role)) {
+  const isFullAdmin = ["DUENO", "ADMIN", "JEFE"].includes(role);
+  const isInventoryManager = !isFullAdmin && canManageInventory(input.user);
+  if (!isFullAdmin && !isInventoryManager) {
     return { handled: false, reply: "", tools: [] };
   }
   const message = String(input.message || "").trim();
@@ -921,10 +935,17 @@ export async function runLunaAgent(input: {
     minute: "2-digit",
   }).format(now);
 
+  const allowedToolDefs = isFullAdmin
+    ? LUNA_AGENT_TOOLS
+    : LUNA_AGENT_TOOLS.filter((tool) => INVENTORY_MANAGER_ALLOWED_TOOLS.has(tool.function.name));
+  const allowedToolNames = new Set(allowedToolDefs.map((tool) => tool.function.name));
   const systemPrompt = [
     LUNA_SYSTEM_PROMPT,
     LUNA_AGENT_INSTRUCTIONS,
     `FECHA Y HORA ACTUAL (Guatemala): ${prettyNow}. Fecha para herramientas: ${today}.`,
+    isInventoryManager
+      ? "El usuario actual es encargado de bodega/inventario/taller: solo puede consultar inventario, taller, consumibles, cuadros/logística, búsqueda y actividad. No reveles ni consultes finanzas, candidatos, equipo ni cotizaciones."
+      : "",
     input.contextText ? `--- CONTEXTO ACTUAL DEL USUARIO ---\n${input.contextText}` : "",
   ]
     .filter(Boolean)
@@ -946,7 +967,7 @@ export async function runLunaAgent(input: {
   const toolsUsed: string[] = [];
   const toolTexts: string[] = [];
   const maxRounds = Math.max(2, Math.min(6, input.maxRounds ?? 4));
-  const tools = LUNA_AGENT_TOOLS as unknown as OpenAI.Chat.Completions.ChatCompletionTool[];
+  const tools = allowedToolDefs as unknown as OpenAI.Chat.Completions.ChatCompletionTool[];
   let finalReply = "";
 
   for (let round = 0; round < maxRounds; round++) {
@@ -988,12 +1009,14 @@ export async function runLunaAgent(input: {
                 parsedArgs = {};
               }
             }
-            const result = await executeLunaTool(fnName, parsedArgs);
+            const result = allowedToolNames.has(fnName)
+              ? await executeLunaTool(fnName, parsedArgs)
+              : { tool: fnName, text: "Herramienta no permitida para este usuario. Usa solo las herramientas disponibles." };
             return { id: call.id, ...result };
           })
         );
         for (const result of results) {
-          if (!toolsUsed.includes(result.tool)) toolsUsed.push(result.tool);
+          if (allowedToolNames.has(result.tool) && !toolsUsed.includes(result.tool)) toolsUsed.push(result.tool);
           toolTexts.push(`[${result.tool}]\n${result.text}`);
           msgs.push({
             role: "tool",
@@ -1252,10 +1275,10 @@ let proactiveText = "";
       return `✅ *Recordatorio enviado*\n\nSe enviaron recordatorios a ${sent} usuarios con tareas pendientes para hoy.`;
     }
 
-    if (isAdminQuery) {
+    if (isAdminQuery || canManageInventory(user)) {
       try {
         const agent = await runLunaAgent({
-          user: { id: user.id, name: user.name, role: user.role },
+          user: { id: user.id, name: user.name, role: user.role, position: user.position },
           message,
           channel: "WHATSAPP",
           conversation: recentConversation,
