@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeGTPhone } from "@/lib/phone";
 import { sendMessage } from "@/lib/whatsapp";
 import { gtStartOfToday, gtEndOfToday, ACCESS_ACTIONS } from "@/lib/task-utils";
+import { getLunaToolsContext } from "@/lib/luna-tools";
 
 export const LUNA_SYSTEM_PROMPT = `Eres LUNA, la Asistente IA Administrativa de Live Productions GT, una empresa líder en producción de eventos en Guatemala. Eres la mano derecha digital de Jorge Mérida Godoy (Dueño) y de todo el equipo.
 
@@ -887,7 +888,18 @@ let proactiveText = "";
       } catch {
         // silencioso
       }
-    const fullContext = contextText + proactiveText;
+    let lunaToolsContext = "";
+    try {
+      const tools = await getLunaToolsContext({
+        user: { id: user.id, name: user.name, role: user.role },
+        message,
+        channel: "WHATSAPP",
+      });
+      lunaToolsContext = tools.context;
+    } catch (error) {
+      console.error("Luna tools (WhatsApp) error:", error);
+    }
+    const fullContext = contextText + proactiveText + (lunaToolsContext ? `\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n${lunaToolsContext}` : "");
 
     const lowerMsg = message.toLowerCase();
     const isAdminQuery =
@@ -1030,6 +1042,9 @@ let proactiveText = "";
     });
 
     if (response === AI_ERROR_MESSAGE) {
+      if (lunaToolsContext) {
+        return lunaToolsContext.replace(/^Datos reales consultados[^\n]*\n/, "").slice(0, 3500);
+      }
       return (
         "🤔 No pude procesar bien tu mensaje. ¿Qué querés hacer?\n\n" +
         "• *Menú con botones* → escribí `menu`\n" +

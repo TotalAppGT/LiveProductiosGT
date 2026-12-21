@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/auth";
 import { askDeepSeek } from "@/lib/deepseek";
 import { LUNA_SYSTEM_PROMPT } from "@/lib/ai-brain";
+import { prisma } from "@/lib/prisma";
+import { getLunaToolsContext } from "@/lib/luna-tools";
 import type { DeepSeekMessage } from "@/lib/deepseek";
 
 const BASE_SYSTEM_PROMPT = LUNA_SYSTEM_PROMPT;
@@ -33,12 +35,35 @@ export async function POST(request: NextRequest) {
         ? `\n\nCONTEXTO DEL SISTEMA:\n- Usuario: ${context.user?.name || "Desconocido"} (${context.user?.role || "EMPLEADO"})\n- Tareas de hoy (${(context.todayTasks || []).length}): ${(context.todayTasks || []).map((t: any) => `${t.title} [${t.status}]${t.assignedTo ? " -> " + t.assignedTo : ""}`).join("; ") || "Ninguna"}\n- Próximos eventos (${(context.upcomingEvents || []).length}): ${(context.upcomingEvents || []).map((e: any) => `${e.name} (${e.date}) [${e.status}]`).join("; ") || "Ninguno"}\n${context.compliance ? `- Cumplimiento del equipo hoy: ${context.compliance.totalComplianceRate?.toFixed(0) || 0}%, ${context.compliance.activeUsers || 0} usuarios activos, ${context.compliance.inactiveUsers || 0} inactivos` : ""}`
         : "";
 
+      const user = await prisma.user.findUnique({
+        where: { id: auth.payload.userId },
+        select: { id: true, name: true, role: true },
+      });
+      let toolsContext = "";
+      if (user) {
+        try {
+          const result = await getLunaToolsContext({
+            user,
+            message: String(body.message || ""),
+            channel: "ADMIN_CHAT",
+          });
+          toolsContext = result.context;
+        } catch (error) {
+          console.error("Luna tools (admin chat) error:", error);
+        }
+      }
+
       const systemPrompt = body.systemPrompt
         ? `${body.systemPrompt}\n\n---\n\n${BASE_SYSTEM_PROMPT}`
         : BASE_SYSTEM_PROMPT;
+      const toolInstruction = toolsContext
+        ? "\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n" +
+          toolsContext +
+          "\n\nUsa estos datos reales del sistema para responder con cifras y nombres exactos. Si la respuesta no está en estos datos, dilo con claridad; no inventes datos."
+        : "";
 
       messages = [
-        { role: "system", content: systemPrompt + contextText },
+        { role: "system", content: systemPrompt + contextText + toolInstruction },
         { role: "user", content: body.message },
       ];
     } else {
