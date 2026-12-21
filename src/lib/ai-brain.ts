@@ -4,6 +4,7 @@ import { normalizeGTPhone } from "@/lib/phone";
 import { sendMessage } from "@/lib/whatsapp";
 import { gtStartOfToday, gtEndOfToday, ACCESS_ACTIONS } from "@/lib/task-utils";
 import { getLunaToolsContext } from "@/lib/luna-tools";
+import { LUNA_AGENT_TOOLS, executeLunaTool } from "@/lib/luna-agent-tools";
 
 function formatWhatsAppReply(text: string): string {
   return String(text || "")
@@ -856,6 +857,206 @@ ${allEmployees.map(e => `• ${e.name} (${e.role})${e.phone ? ` | ${e.phone.slic
   }
 }
 
+const LUNA_AGENT_INSTRUCTIONS = `--- MODO AGENTE AUTÓNOMO (HERRAMIENTAS DE SOLO LECTURA) ---
+Sos LUNA operando como agente autónomo con herramientas conectadas al sistema real de Live Productions. Podés consultar datos en vivo y decidir por tu cuenta qué herramientas usar, cuántas veces y en qué orden. Nunca inventes cifras, nombres, teléfonos ni fechas: usa los resultados de las herramientas.
+
+CÓMO ACTUAR:
+1. Analizá la pregunta y decidí la herramienta o combinación de herramientas más útil. Si necesitás varios datos (por ejemplo un reporte completo o comparar áreas), llamá varias herramientas.
+2. Para reportes generales, visión ejecutiva, "cómo está todo" o resúmenes amplios usá reporte_general y, si hace falta profundizar, consultá la herramienta específica.
+3. Para preguntas abiertas sobre un área (candidatos, inventario, cuadros, logística, cotizaciones, tareas, equipo, finanzas, vehículos, eventos, actividad) usá la herramienta correspondiente aunque el usuario no use las palabras exactas. Si menciona un nombre o dato que no sabés dónde está, usá buscar.
+4. Fechas: convertí siempre a formato YYYY-MM-DD para las herramientas. "Hoy", "ayer", "esta semana" (lunes a domingo), "semana pasada", "próxima semana" y "este mes" se calculan desde la fecha actual que se te indica abajo.
+5. Seguimientos: usá la conversación reciente para resolver "y ayer?", "solo los de Piloto", "pasame su teléfono", "y los demás?", "ahora separalos". Mantené los filtros previos salvo que el usuario los cambie.
+6. Si la consulta es realmente ambigua, está incompleta o no entendés qué te pide (por ejemplo "dame eso", "el reporte" sin contexto, o un nombre que puede ser cliente, equipo o persona), hacé UNA sola pregunta corta y concreta para aclarar. No hagas preguntas si podés resolverlo consultando los datos.
+7. Si asumís algo razonable (por ejemplo "esta semana" = semana actual), aclaralo brevemente en la respuesta.
+8. Con listados: si piden lista completa, listado, separado, agrupado o en orden, incluí todos los registros disponibles de la herramienta (hasta el límite mostrado), agrupados por filtro y ordenados alfabéticamente cuando corresponda. Si la herramienta indica "mostrando X de Y", decilo con claridad y ofrecé filtrar por plaza, fecha o estado.
+9. En reportes largos usá secciones y viñetas claras. En WhatsApp evitá tablas markdown; usá *negrita* simple y saltos de línea. En el chat del admin podés usar markdown moderado.
+10. Cerrá siempre con una acción concreta o una pregunta corta (ej. "¿querés que filtre solo los de capital?", "¿te detallo los de mañana?").
+11. Si una herramienta devuelve un error o no hay datos, decilo con honestidad y ofrecé una alternativa. No muestres nombres internos de herramientas, JSON ni detalles técnicos.
+12. No tenés permitido modificar datos: si el usuario pide crear, cambiar, eliminar o enviar algo, explicale el comando correspondiente de LUNA o que lo haga desde el admin.
+13. La extensión de la respuesta se adapta al pedido: para preguntas simples respondé en 1-4 oraciones; para listados, reportes o cuando pidan detalle, extendete lo necesario y organizá la información.`;
+
+export type LunaAgentResult = {
+  handled: boolean;
+  reply: string;
+  tools: string[];
+};
+
+export async function runLunaAgent(input: {
+  user: { id: string; name: string; role: string };
+  message: string;
+  channel: "WHATSAPP" | "ADMIN_CHAT";
+  conversation?: Array<{ role: "user" | "assistant"; content: string }>;
+  contextText?: string;
+  maxRounds?: number;
+}): Promise<LunaAgentResult> {
+  const role = String(input.user.role || "").toUpperCase();
+  if (!["DUENO", "ADMIN", "JEFE"].includes(role)) {
+    return { handled: false, reply: "", tools: [] };
+  }
+  const message = String(input.message || "").trim();
+  if (!message) return { handled: false, reply: "", tools: [] };
+
+  let ai: Awaited<ReturnType<typeof getAIClient>>;
+  try {
+    ai = await getAIClient();
+  } catch (error) {
+    console.error("runLunaAgent getAIClient error:", error);
+    return { handled: false, reply: "", tools: [] };
+  }
+
+  const now = new Date();
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Guatemala",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const prettyNow = new Intl.DateTimeFormat("es-GT", {
+    timeZone: "America/Guatemala",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(now);
+
+  const systemPrompt = [
+    LUNA_SYSTEM_PROMPT,
+    LUNA_AGENT_INSTRUCTIONS,
+    `FECHA Y HORA ACTUAL (Guatemala): ${prettyNow}. Fecha para herramientas: ${today}.`,
+    input.contextText ? `--- CONTEXTO ACTUAL DEL USUARIO ---\n${input.contextText}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const msgs: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+  ];
+  for (const item of (input.conversation || []).slice(-10)) {
+    const content = String(item?.content || "").trim();
+    if (!content) continue;
+    msgs.push({
+      role: item.role === "assistant" ? "assistant" : "user",
+      content: content.length > 1600 ? `${content.slice(0, 1600)}…` : content,
+    });
+  }
+  msgs.push({ role: "user", content: message });
+
+  const toolsUsed: string[] = [];
+  const toolTexts: string[] = [];
+  const maxRounds = Math.max(2, Math.min(6, input.maxRounds ?? 4));
+  const tools = LUNA_AGENT_TOOLS as unknown as OpenAI.Chat.Completions.ChatCompletionTool[];
+  let finalReply = "";
+
+  for (let round = 0; round < maxRounds; round++) {
+    try {
+      const lastRound = round === maxRounds - 1;
+      const forceAnswer = lastRound && toolsUsed.length > 0;
+      const completion = await ai.client.chat.completions.create(
+        {
+          model: ai.model,
+          messages: msgs,
+          tools,
+          tool_choice: forceAnswer ? "none" : "auto",
+          temperature: 0.45,
+          top_p: ai.topP,
+          max_tokens: 2400,
+          stream: false,
+          ...(ai.provider === "NVIDIA"
+            ? { extra_body: { chat_template_kwargs: { thinking: false } } }
+            : {}),
+        } as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+        { timeout: 40000 }
+      );
+      const choice = completion.choices[0]?.message;
+      const toolCalls = choice?.tool_calls || [];
+      if (toolCalls.length && !forceAnswer) {
+        msgs.push({
+          role: "assistant",
+          content: choice?.content || null,
+          tool_calls: toolCalls,
+        } as OpenAI.Chat.Completions.ChatCompletionAssistantMessageParam);
+        const results = await Promise.all(
+          toolCalls.map(async (call) => {
+            const fnName = call.type === "function" ? call.function.name : "desconocida";
+            let parsedArgs: unknown = {};
+            if (call.type === "function" && call.function.arguments) {
+              try {
+                parsedArgs = JSON.parse(call.function.arguments);
+              } catch {
+                parsedArgs = {};
+              }
+            }
+            const result = await executeLunaTool(fnName, parsedArgs);
+            return { id: call.id, ...result };
+          })
+        );
+        for (const result of results) {
+          if (!toolsUsed.includes(result.tool)) toolsUsed.push(result.tool);
+          toolTexts.push(`[${result.tool}]\n${result.text}`);
+          msgs.push({
+            role: "tool",
+            tool_call_id: result.id,
+            content: result.text.length > 16000 ? `${result.text.slice(0, 16000)}…` : result.text,
+          });
+        }
+        continue;
+      }
+      const content = String(choice?.content || "").trim();
+      if (content) finalReply = content;
+      break;
+    } catch (error) {
+      console.error(`runLunaAgent round ${round} error:`, error);
+      break;
+    }
+  }
+
+  if (!finalReply && toolTexts.length) {
+    try {
+      msgs.push({
+        role: "user",
+        content:
+          "Redactá ahora la respuesta final para el usuario usando solo los resultados de las herramientas. No llames más herramientas.",
+      });
+      const completion = await ai.client.chat.completions.create(
+        {
+          model: ai.model,
+          messages: msgs,
+          temperature: 0.45,
+          top_p: ai.topP,
+          max_tokens: 2400,
+          stream: false,
+        },
+        { timeout: 40000 }
+      );
+      finalReply = String(completion.choices[0]?.message?.content || "").trim();
+    } catch (error) {
+      console.error("runLunaAgent final synthesis error:", error);
+    }
+    if (!finalReply) finalReply = toolTexts.join("\n\n").slice(0, 3500);
+  }
+
+  if (!finalReply) return { handled: false, reply: "", tools: toolsUsed };
+
+  if (toolsUsed.length) {
+    try {
+      await prisma.activity.create({
+        data: {
+          userId: input.user.id,
+          action: "LUNA_CONSULTA",
+          resource: input.channel,
+          details: `LUNA consultó [${toolsUsed.join(", ")}] por ${input.channel}: "${message.slice(0, 150)}"`,
+        },
+      });
+    } catch {
+      // El registro de auditoría no debe bloquear la respuesta de LUNA.
+    }
+  }
+
+  return { handled: true, reply: finalReply, tools: toolsUsed };
+}
+
 export async function handleWhatsAppMessage(
   phoneNumber: string,
   message: string
@@ -931,28 +1132,6 @@ let proactiveText = "";
           .map((item) => `${item.role === "user" ? "Usuario" : "LUNA"}: ${item.content.slice(0, 600)}`)
           .join("\n")}`
       : "";
-    let lunaToolsContext = "";
-    try {
-      const tools = await getLunaToolsContext({
-        user: { id: user.id, name: user.name, role: user.role },
-        message,
-        channel: "WHATSAPP",
-        history: previousUserQueries,
-      });
-      lunaToolsContext = tools.context;
-    } catch (error) {
-      console.error("Luna tools (WhatsApp) error:", error);
-    }
-    const listInstruction = lunaToolsContext
-      ? "\n\nINSTRUCCIÓN IMPORTANTE: si el usuario pide una lista, un listado completo, separado o en orden, incluye TODOS los registros del bloque DATOS REALES DEL SISTEMA agrupados por filtro y ordenados alfabéticamente, sin omitir ninguno. Usa únicamente esos datos reales y mantén la conversación previa."
-      : "";
-    const fullContext =
-      contextText +
-      proactiveText +
-      conversationContext +
-      (lunaToolsContext ? `\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n${lunaToolsContext}` : "") +
-      listInstruction;
-
     const lowerMsg = message.toLowerCase();
     const isAdminQuery =
       user.role === "DUENO" || user.role === "ADMIN" || user.role === "JEFE";
@@ -1072,6 +1251,53 @@ let proactiveText = "";
 
       return `✅ *Recordatorio enviado*\n\nSe enviaron recordatorios a ${sent} usuarios con tareas pendientes para hoy.`;
     }
+
+    if (isAdminQuery) {
+      try {
+        const agent = await runLunaAgent({
+          user: { id: user.id, name: user.name, role: user.role },
+          message,
+          channel: "WHATSAPP",
+          conversation: recentConversation,
+          contextText: contextText + proactiveText,
+        });
+        if (agent.handled && agent.reply.trim()) {
+          await prisma.activity.create({
+            data: {
+              userId: user.id,
+              action: "WHATSAPP_AI_REPLY",
+              resource: "WHATSAPP",
+              details: `LUNA respondió a ${user.name} (${phoneNumber})${agent.tools.length ? ` usando [${agent.tools.join(", ")}]` : ""}: "${message.slice(0, 100)}"`,
+            },
+          });
+          return formatWhatsAppReply(agent.reply);
+        }
+      } catch (error) {
+        console.error("Luna agent (WhatsApp) error:", error);
+      }
+    }
+
+    let lunaToolsContext = "";
+    try {
+      const tools = await getLunaToolsContext({
+        user: { id: user.id, name: user.name, role: user.role },
+        message,
+        channel: "WHATSAPP",
+        history: previousUserQueries,
+      });
+      lunaToolsContext = tools.context;
+    } catch (error) {
+      console.error("Luna tools (WhatsApp) error:", error);
+    }
+    const listInstruction = lunaToolsContext
+      ? "\n\nINSTRUCCIÓN IMPORTANTE: si el usuario pide una lista, un listado completo, separado o en orden, incluye TODOS los registros del bloque DATOS REALES DEL SISTEMA agrupados por filtro y ordenados alfabéticamente, sin omitir ninguno. Usa únicamente esos datos reales y mantén la conversación previa."
+      : "";
+    const fullContext =
+      contextText +
+      proactiveText +
+      conversationContext +
+      (lunaToolsContext ? `\n\n--- DATOS REALES DEL SISTEMA (solo lectura) ---\n${lunaToolsContext}` : "") +
+      listInstruction;
 
     const response = await askAI(
       [

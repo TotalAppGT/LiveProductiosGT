@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/auth";
 import { askDeepSeek } from "@/lib/deepseek";
-import { LUNA_SYSTEM_PROMPT } from "@/lib/ai-brain";
+import { LUNA_SYSTEM_PROMPT, runLunaAgent } from "@/lib/ai-brain";
 import { prisma } from "@/lib/prisma";
 import { getLunaToolsContext } from "@/lib/luna-tools";
 import type { DeepSeekMessage } from "@/lib/deepseek";
@@ -42,6 +42,41 @@ export async function POST(request: NextRequest) {
       const history = Array.isArray(body.history)
         ? body.history.map((item: unknown) => String(item || "")).filter(Boolean).slice(-6)
         : [];
+      const conversation: Array<{ role: "user" | "assistant"; content: string }> = [];
+      if (Array.isArray(body.conversation)) {
+        for (const item of body.conversation.slice(-10)) {
+          const role = item?.role === "assistant" ? "assistant" : item?.role === "user" ? "user" : null;
+          const content = typeof item?.content === "string" ? item.content.trim() : "";
+          if (role && content) conversation.push({ role, content });
+        }
+      }
+      if (!conversation.length) {
+        for (const item of history) conversation.push({ role: "user", content: item });
+      }
+
+      if (user) {
+        try {
+          const agent = await runLunaAgent({
+            user: { id: user.id, name: user.name, role: user.role },
+            message: String(body.message || ""),
+            channel: "ADMIN_CHAT",
+            conversation,
+            contextText,
+          });
+          if (agent.handled && agent.reply.trim()) {
+            return NextResponse.json(
+              {
+                success: true,
+                data: { reply: agent.reply, role: "assistant", tools: agent.tools },
+              },
+              { status: 200 }
+            );
+          }
+        } catch (error) {
+          console.error("Luna agent (admin chat) error:", error);
+        }
+      }
+
       let toolsContext = "";
       if (user) {
         try {

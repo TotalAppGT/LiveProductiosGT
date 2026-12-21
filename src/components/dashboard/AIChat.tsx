@@ -31,11 +31,11 @@ interface Message {
 }
 
 const QUICK_ACTIONS = [
-  { label: "¿Qué tengo que hacer hoy?", prompt: "¿Qué tareas tengo pendientes para hoy?" },
-  { label: "¿Qué eventos hay esta semana?", prompt: "¿Cuáles son los eventos programados para esta semana y qué personal está asignado?" },
-  { label: "¿Quién no ha completado sus tareas?", prompt: "¿Qué usuarios del equipo no han completado sus tareas asignadas?" },
-  { label: "Resumen de cumplimiento", prompt: "Genera un resumen de cumplimiento del equipo con porcentajes y detalles por persona." },
-  { label: "Tareas urgentes", prompt: "¿Cuáles son las tareas urgentes y vencidas? ¿Quién las tiene asignadas?" },
+  { label: "Reporte general del sistema", prompt: "Dame el reporte general del sistema" },
+  { label: "Candidatos de hoy", prompt: "¿Qué candidatos nuevos entraron hoy al bot y cómo están por filtro?" },
+  { label: "Cobros pendientes", prompt: "¿Cómo están los cobros pendientes y vencidos?" },
+  { label: "Tareas urgentes y vencidas", prompt: "¿Cuáles son las tareas urgentes y vencidas y quién las tiene asignadas?" },
+  { label: "¿Quién no ha entrado hoy?", prompt: "¿Quién no ha entrado hoy al sistema y cómo va el equipo?" },
 ];
 
 const NATURAL_LANGUAGE_HINTS = [
@@ -50,20 +50,20 @@ function getTimeBasedSuggestions(): string[] {
   if (hour < 12) {
     return [
       "¿Qué tareas tengo para hoy?",
-      "¿Cuáles son los eventos de esta semana?",
-      "¿Quién tiene tareas pendientes?",
+      "Dame el resumen de cuadros y logística de esta semana",
+      "¿Qué candidatos nuevos hay hoy?",
     ];
   } else if (hour < 18) {
     return [
       "¿Qué se completó hoy?",
-      "¿Cuánto hemos cobrado?",
-      "¿Hay tareas urgentes?",
+      "¿Cómo están los cobros pendientes?",
+      "Dame el inventario disponible por categoría",
     ];
   } else {
     return [
-      "Resumen de lo completado hoy",
-      "¿Qué falta por terminar?",
-      "Planificar tareas para mañana",
+      "Dame el reporte general del sistema",
+      "¿Qué falta por terminar mañana?",
+      "¿Hay tareas vencidas?",
     ];
   }
 }
@@ -85,15 +85,14 @@ function getTimeIcon() {
 const LUNA_GREETING = () => {
   const hour = new Date().getHours();
   const greeting = getTimeGreeting();
-  return `${greeting} Soy *LUNA*, tu asistente de inteligencia artificial de Live Productions. Estoy aquí para ayudarte con:
+  return `${greeting} Soy *LUNA*, tu asistente de inteligencia artificial de Live Productions. Puedo consultar el sistema en tiempo real y darte reportes de:
 
-- Tus tareas diarias y pendientes
-- Información de eventos próximos
-- Cumplimiento del equipo
-- Procesos de la empresa
-- Planificación semanal
+- Candidatos del bot (por plaza, filtro, fecha o pendientes de llamar)
+- Inventario, cuadros/pedidos y logística
+- Cotizaciones, tareas, equipo, cobros, compras y vehículos
+- Reporte general de todo el sistema
 
-¿En qué puedo ayudarte hoy?`;
+Preguntame lo que necesités; si algo es ambiguo, te pido un dato corto para no adivinar. ¿En qué te ayudo hoy?`;
 };
 
 interface AIChatContext {
@@ -264,6 +263,10 @@ export function AIChat() {
             .filter((m) => m.role === "user")
             .slice(-6)
             .map((m) => m.content),
+          conversation: messages
+            .filter((m) => m.id !== "welcome" && (m.role === "user" || m.role === "assistant"))
+            .slice(-10)
+            .map((m) => ({ role: m.role, content: m.content })),
         }),
       });
 

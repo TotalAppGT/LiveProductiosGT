@@ -94,8 +94,26 @@ const DEFAULT_MILESTONES: ProjectMilestone[] = [
     title: "LUNA con reportes reales para Dueño, Admin y Jefe",
     detail:
       "LUNA puede responder por WhatsApp y por el chat del admin con datos reales de candidatos, inventario, cuadros, logística y cotizaciones. Cada consulta queda registrada en la bitácora de actividad.",
-    status: "EN PROCESO",
+    status: "PROBADO",
     evidence: "Commit 3a4edf2 · pruebas con WhatsApp de Dueño/Admin",
+  },
+  {
+    date: "2026-12-21",
+    area: "LUNA",
+    title: "Conversación corregida y listados completos en WhatsApp",
+    detail:
+      "Se corrigió la interceptación de 'lista/listado/completa', Dueño/Admin/Jefe van directo a la IA, LUNA conserva memoria de la conversación y devuelve listados completos agrupados por filtro y ordenados alfabéticamente.",
+    status: "PROBADO",
+    evidence: "Commits 4bcbaea, cb740b8, 5728fc6 y ee3d282 · prueba con WhatsApp real",
+  },
+  {
+    date: "2026-12-21",
+    area: "LUNA",
+    title: "LUNA modo agente autónomo con herramientas en tiempo real",
+    detail:
+      "LUNA decide qué consultar (reporte general, candidatos, inventario, cuadros, logística, cotizaciones, tareas, equipo, finanzas, vehículos, eventos, actividad y búsqueda global), pide aclaración cuando no entiende y responde con datos reales por WhatsApp y chat del admin.",
+    status: "PROBADO",
+    evidence: "Rama feat/luna-agente-autonomo · pruebas en chat admin y WhatsApp",
   },
   {
     date: "2026-12-22",

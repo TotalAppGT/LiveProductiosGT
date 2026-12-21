@@ -3317,7 +3317,7 @@ export async function POST(request: NextRequest) {
                       data: {
                         userId: user.id,
                         toNumber: fromNumber,
-                        message: `[RESPUESTA COMANDO] ${commandResponse.slice(0, 500)}`,
+                        message: `[RESPUESTA COMANDO] ${commandResponse.slice(0, 1200)}`,
                         type: "CHAT",
                         status: sendResult ? "SENT" : "FAILED",
                       },
@@ -3367,7 +3367,7 @@ export async function POST(request: NextRequest) {
                       data: {
                         userId: user.id,
                         toNumber: fromNumber,
-                        message: `[RESPUESTA LUNA] ${aiReply.slice(0, 500)}`,
+                        message: `[RESPUESTA LUNA] ${aiReply.slice(0, 1200)}`,
                         type: "CHAT",
                         status: sendResult ? "SENT" : "FAILED",
                       },
