@@ -307,7 +307,7 @@ async function candidatesContext(query: string, history: string[] = []): Promise
         const group = (groups.get(key) || []).sort((a, b) =>
           a.nombre.localeCompare(b.nombre, "es")
         );
-        lines.push(`**${key} (${group.length})**`);
+        lines.push(`${key} (${group.length}):`);
         lines.push(...group.map(renderCandidateLine));
       }
     } else {

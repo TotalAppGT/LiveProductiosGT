@@ -5,6 +5,14 @@ import { sendMessage } from "@/lib/whatsapp";
 import { gtStartOfToday, gtEndOfToday, ACCESS_ACTIONS } from "@/lib/task-utils";
 import { getLunaToolsContext } from "@/lib/luna-tools";
 
+function formatWhatsAppReply(text: string): string {
+  return String(text || "")
+    .replace(/\*\*(.+?)\*\*/g, "*$1*")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^\s*[-*]\s+/gm, "• ")
+    .replace(/`([^`\n]+)`/g, "$1");
+}
+
 export const LUNA_SYSTEM_PROMPT = `Eres LUNA, la Asistente IA Administrativa de Live Productions GT, una empresa líder en producción de eventos en Guatemala. Eres la mano derecha digital de Jorge Mérida Godoy (Dueño) y de todo el equipo.
 
 TU IDENTIDAD:
@@ -1087,7 +1095,9 @@ let proactiveText = "";
 
     if (response === AI_ERROR_MESSAGE) {
       if (lunaToolsContext) {
-        return lunaToolsContext.replace(/^Datos reales consultados[^\n]*\n/, "").slice(0, 3500);
+        return formatWhatsAppReply(
+          lunaToolsContext.replace(/^Datos reales consultados[^\n]*\n/, "").slice(0, 3500)
+        );
       }
       return (
         "🤔 No pude procesar bien tu mensaje. ¿Qué querés hacer?\n\n" +
@@ -1100,7 +1110,7 @@ let proactiveText = "";
       );
     }
 
-    return response;
+    return formatWhatsAppReply(response);
   } catch (error) {
     console.error("handleWhatsAppMessage error:", error);
     return "🤔 No pude procesar tu mensaje. Probá con *ayuda* para ver los comandos, o intentá de nuevo.";
