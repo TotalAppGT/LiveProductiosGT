@@ -281,8 +281,9 @@ async function candidatesContext(query: string, history: string[] = []): Promise
       lines.push("No hay candidatos que coincidan con la consulta.");
     } else if (grouped || fullList) {
       const order = ["APROBADO", "REVISAR", "NO CUMPLE"];
+      const visibleList = filtered.slice(0, maxList);
       const groups = new Map<string, LiveBotCandidate[]>();
-      for (const candidate of filtered) {
+      for (const candidate of visibleList) {
         const key = candidate.filtro || "SIN FILTRO";
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(candidate);
@@ -292,7 +293,9 @@ async function candidatesContext(query: string, history: string[] = []): Promise
         ...Array.from(groups.keys()).filter((key) => !order.includes(key)).sort(),
       ];
       lines.push(
-        `LISTADO COMPLETO (${filtered.length}) agrupado por filtro y ordenado alfabéticamente:`
+        filtered.length > visibleList.length
+          ? `Mostrando los primeros ${visibleList.length} de ${filtered.length} candidatos agrupados por filtro y ordenados alfabéticamente (indique fechas o plaza para acotar más):`
+          : `LISTADO COMPLETO (${filtered.length}) agrupado por filtro y ordenado alfabéticamente:`
       );
       for (const key of keys) {
         const group = (groups.get(key) || []).sort((a, b) =>
