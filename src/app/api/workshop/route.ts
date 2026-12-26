@@ -3,6 +3,48 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { notifyApprovers } from "@/lib/approvals";
 import { logBitacora } from "@/lib/bitacora";
+import { canManageInventory } from "@/lib/inventory-access";
+import { DEFAULT_WAREHOUSE, REPAIR_RESPONSIBLE } from "@/lib/inventory";
+
+export const runtime = "nodejs";
+
+class WorkshopError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const workshopInclude = {
+  assignedTo: { select: { id: true, name: true } },
+  createdBy: { select: { id: true, name: true } },
+  deliveredBy: { select: { id: true, name: true } },
+  receivedBy: { select: { id: true, name: true } },
+  inventoryItem: {
+    select: {
+      id: true,
+      name: true,
+      section: true,
+      category: true,
+      warehouse: true,
+      quantity: true,
+      repairQty: true,
+      lostQty: true,
+      status: true,
+    },
+  },
+  logs: {
+    orderBy: { createdAt: "asc" as const },
+    include: { user: { select: { id: true, name: true } } },
+  },
+  approvalRequests: {
+    where: { status: "PENDIENTE" },
+    orderBy: { createdAt: "desc" as const },
+    take: 1,
+    select: { id: true, type: true, status: true, toWarehouse: true },
+  },
+};
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,19 +53,7 @@ export async function GET(request: NextRequest) {
 
     const items = await prisma.workshopItem.findMany({
       orderBy: [{ createdAt: "desc" }],
-      include: {
-        assignedTo: { select: { id: true, name: true } },
-        createdBy: { select: { id: true, name: true } },
-        deliveredBy: { select: { id: true, name: true } },
-        receivedBy: { select: { id: true, name: true } },
-        inventoryItem: { select: { id: true, name: true, section: true, warehouse: true, quantity: true, status: true } },
-        approvalRequests: {
-          where: { status: "PENDIENTE" },
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: { id: true, type: true, status: true, toWarehouse: true },
-        },
-      },
+      include: workshopInclude,
     });
 
     return NextResponse.json({ success: true, data: items });
@@ -33,89 +63,270 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// Enviar un ítem a TALLER: crea solicitud de aprobación (admin).
+// Registrar entrada a taller.
+// - Encargados de inventario/bodega/taller (José, Fátima, admin): registro directo y lineal.
+//   Descuenta del disponible (quantity) y suma a reparación (repairQty) en la misma transacción.
+// - Otros usuarios: se mantiene el flujo de solicitud con aprobación de un admin.
 export async function POST(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
 
-    const body = await request.json();
-    const { inventoryItemId, itemName, quantity, issue, assignedToId, notes, photos } = body;
-
-    if (!issue || (!inventoryItemId && !itemName)) {
-      return NextResponse.json({ success: false, error: "Ítem y problema son requeridos" }, { status: 400 });
+    const actor = await prisma.user.findUnique({
+      where: { id: auth.payload.userId },
+      select: { id: true, name: true, role: true, position: true, active: true },
+    });
+    if (!actor || !actor.active) {
+      return NextResponse.json({ success: false, error: "Usuario no encontrado o inactivo" }, { status: 403 });
     }
 
-    let inv: { id: string; name: string; category: string; quantity: number; status: string; warehouse: string | null } | null = null;
-    if (inventoryItemId) {
-      inv = await prisma.inventoryItem.findUnique({
-        where: { id: inventoryItemId },
-        select: { id: true, name: true, category: true, quantity: true, status: true, warehouse: true },
-      });
-      if (!inv) return NextResponse.json({ success: false, error: "Ítem de inventario no encontrado" }, { status: 404 });
+    const body = await request.json().catch(() => ({}));
+    const manager = canManageInventory(actor);
+    const photos: string[] = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean).slice(0, 6) : [];
+    const assignedToInput = body.assignedToId ? String(body.assignedToId) : "";
+    const sharedIssue = String(body.issue || body.problem || "").trim().slice(0, 500);
 
-      const openTicket = await prisma.workshopItem.findFirst({
-        where: {
-          inventoryItemId: inv.id,
-          status: { notIn: ["DEVUELTO_A_BODEGA", "DESCARTADO"] },
-        },
-        select: { id: true },
-      });
-      if (openTicket) {
-        return NextResponse.json(
-          { success: false, error: "Este ítem ya tiene un ticket de taller abierto" },
-          { status: 400 }
-        );
+    const rawItems: any[] = Array.isArray(body.items) && body.items.length
+      ? body.items
+      : [
+          {
+            inventoryItemId: body.inventoryItemId,
+            itemName: body.itemName,
+            quantity: body.quantity,
+            issue: sharedIssue,
+            notes: body.notes,
+          },
+        ];
+
+    if (!rawItems.length) throw new WorkshopError("Agrega al menos un ítem del inventario", 400);
+    if (rawItems.length > 50) throw new WorkshopError("Máximo 50 ítems por recepción", 400);
+
+    if (!manager) {
+      // Flujo con aprobación (usuarios sin permiso de inventario).
+      const first = rawItems[0];
+      const issue = String(first.issue || sharedIssue || "").trim();
+      if (!issue || (!first.inventoryItemId && !first.itemName)) {
+        throw new WorkshopError("Ítem y problema son requeridos", 400);
       }
-    }
-
-    const req = await prisma.approvalRequest.create({
-      data: {
+      let inv: { id: string; name: string; quantity: number; status: string; warehouse: string | null } | null = null;
+      if (first.inventoryItemId) {
+        inv = await prisma.inventoryItem.findUnique({
+          where: { id: String(first.inventoryItemId) },
+          select: { id: true, name: true, quantity: true, status: true, warehouse: true },
+        });
+        if (!inv) throw new WorkshopError("Ítem de inventario no encontrado", 404);
+        const openTicket = await prisma.workshopItem.findFirst({
+          where: { inventoryItemId: inv.id, status: { notIn: ["DEVUELTO_A_BODEGA", "DESCARTADO"] } },
+          select: { id: true },
+        });
+        if (openTicket) throw new WorkshopError("Este ítem ya tiene un ticket de taller abierto", 400);
+      }
+      const qty = Math.max(1, Math.floor(Number(first.quantity) || inv?.quantity || 1));
+      const req = await prisma.approvalRequest.create({
+        data: {
+          type: "TALLER",
+          itemName: inv?.name || String(first.itemName),
+          quantity: qty,
+          inventoryItemId: inv?.id || null,
+          fromWarehouse: inv?.warehouse || null,
+          previousStatus: inv?.status || null,
+          reason: issue,
+          notes: body.notes ? String(body.notes).slice(0, 1000) : null,
+          photos,
+          requestedById: actor.id,
+        },
+      });
+      if (inv) {
+        await prisma.inventoryItem.update({ where: { id: inv.id }, data: { status: "PENDIENTE" } }).catch(() => {});
+      }
+      await notifyApprovers({
         type: "TALLER",
-        itemName: inv?.name || itemName,
-        quantity: quantity && Number(quantity) > 0 ? Number(quantity) : inv?.quantity || 1,
-        inventoryItemId: inv?.id || null,
-        fromWarehouse: inv?.warehouse || null,
-        previousStatus: inv?.status || null,
-        reason: issue,
-        notes: notes || null,
-        photos: Array.isArray(photos) ? photos : [],
-        requestedById: auth.payload.userId,
-      },
-    });
-
-    if (inv) {
-      await prisma.inventoryItem.update({ where: { id: inv.id }, data: { status: "PENDIENTE" } }).catch(() => {});
+        itemName: req.itemName,
+        quantity: req.quantity,
+        requestedByName: actor.name || "Usuario",
+        warehouse: req.fromWarehouse,
+        notes: issue,
+      });
+      await logBitacora({
+        type: "APROBACION",
+        itemName: req.itemName,
+        quantity: req.quantity,
+        inventoryItemId: req.inventoryItemId,
+        approvalRequestId: req.id,
+        userId: actor.id,
+        notes: `Solicitud de envío a taller: ${issue}`,
+        photos,
+      });
+      return NextResponse.json({
+        success: true,
+        data: req,
+        message: "Solicitud enviada a aprobación de un admin. Al aprobarse pasa a Taller.",
+      });
     }
 
-    const requester = await prisma.user.findUnique({ where: { id: auth.payload.userId }, select: { name: true } });
-    await notifyApprovers({
-      type: "TALLER",
-      itemName: req.itemName,
-      quantity: req.quantity,
-      requestedByName: requester?.name || "Usuario",
-      warehouse: req.fromWarehouse,
-      notes: issue,
+    // ---- Registro directo (lineal) ----
+    type ParsedLine = {
+      inventoryItemId: string;
+      quantity: number;
+      issue: string;
+      notes: string | null;
+    };
+    const parsed: ParsedLine[] = [];
+    const seen = new Set<string>();
+    rawItems.forEach((raw, index) => {
+      const inventoryItemId = String(raw?.inventoryItemId || "").trim();
+      if (!inventoryItemId) {
+        throw new WorkshopError(`Ítem #${index + 1}: selecciona un ítem real del inventario`, 400);
+      }
+      if (seen.has(inventoryItemId)) {
+        throw new WorkshopError("Hay un ítem repetido en la recepción; únelo en una sola línea", 400);
+      }
+      seen.add(inventoryItemId);
+      const qty = Number(raw?.quantity);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        throw new WorkshopError(`Ítem #${index + 1}: la cantidad debe ser un entero mayor a 0`, 400);
+      }
+      const issue = (String(raw?.issue || sharedIssue || "").trim() || "Sin problema reportado").slice(0, 500);
+      const notesText = String(raw?.notes ?? body.notes ?? "").trim().slice(0, 1000);
+      parsed.push({ inventoryItemId, quantity: qty, issue, notes: notesText || null });
     });
 
-    await logBitacora({
-      type: "APROBACION",
-      itemName: req.itemName,
-      quantity: req.quantity,
-      inventoryItemId: req.inventoryItemId,
-      approvalRequestId: req.id,
-      userId: auth.payload.userId,
-      notes: `Solicitud de envío a taller${assignedToId ? " (técnico asignado)" : ""}: ${issue}`,
-      photos: Array.isArray(photos) ? photos : [],
+    const assignedToId = assignedToInput || (await resolveTechnicianId());
+
+    const result = await prisma.$transaction(async (tx) => {
+      const inventory = await tx.inventoryItem.findMany({
+        where: { id: { in: parsed.map((p) => p.inventoryItemId) } },
+      });
+      const byId = new Map(inventory.map((inv) => [inv.id, inv]));
+      for (const line of parsed) {
+        const inv = byId.get(line.inventoryItemId);
+        if (!inv) throw new WorkshopError("Uno de los ítems seleccionados no existe en el inventario", 404);
+        const available = inv.quantity;
+        if (line.quantity > available) {
+          throw new WorkshopError(
+            `Solo hay ${available} unidad(es) disponible(s) de "${inv.name}". No se registró nada.`,
+            400
+          );
+        }
+      }
+
+      const created: any[] = [];
+      for (const line of parsed) {
+        const inv = byId.get(line.inventoryItemId)!;
+        const availableLeft = inv.quantity - line.quantity;
+        const changed = await tx.inventoryItem.updateMany({
+          where: { id: inv.id, quantity: { gte: line.quantity } },
+          data: {
+            quantity: { decrement: line.quantity },
+            repairQty: { increment: line.quantity },
+            repairResponsible: REPAIR_RESPONSIBLE,
+            status: availableLeft > 0 ? "DISPONIBLE" : "EN_REPARACION",
+            location: availableLeft > 0 ? inv.location : "Taller",
+          },
+        });
+        if (changed.count === 0) {
+          throw new WorkshopError(
+            `El inventario de "${inv.name}" cambió mientras se guardaba. Revisa la cantidad disponible e intenta de nuevo.`,
+            409
+          );
+        }
+
+        const ticket = await tx.workshopItem.create({
+          data: {
+            inventoryItemId: inv.id,
+            itemName: inv.name,
+            category: inv.category,
+            quantity: line.quantity,
+            issue: line.issue,
+            status: "EN_REVISION",
+            source: "SISTEMA",
+            warehouse: inv.warehouse || DEFAULT_WAREHOUSE,
+            assignedToId: assignedToId || null,
+            createdById: actor.id,
+            deliveredById: actor.id,
+            deliveredAt: new Date(),
+            deliveryPhotos: photos,
+            notes: line.notes,
+            logs: {
+              create: {
+                action: "RECEPCION_TALLER",
+                comment: [
+                  `Recibido en taller: ${line.issue}`,
+                  line.notes || "",
+                  `Inventario: ${inv.quantity} disponibles → ${inv.quantity - line.quantity} · ${inv.repairQty + line.quantity} en taller`,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                quantity: line.quantity,
+                status: "EN_REVISION",
+                userId: actor.id,
+              },
+            },
+          },
+          include: workshopInclude,
+        });
+
+        await tx.inventoryMovement.create({
+          data: {
+            inventoryItemId: inv.id,
+            itemName: inv.name,
+            type: "SALIDA",
+            fromWarehouse: inv.warehouse || DEFAULT_WAREHOUSE,
+            toWarehouse: "Taller",
+            quantity: line.quantity,
+            note: `Entrada a taller: ${line.issue}${line.notes ? ` · ${line.notes}` : ""}`,
+            userId: actor.id,
+          },
+        });
+        created.push(ticket);
+      }
+      return created;
     });
 
-    return NextResponse.json({
-      success: true,
-      data: req,
-      message: "Solicitud enviada a aprobación de un admin. Al aprobarse pasa a Taller.",
-    });
+    for (const ticket of result) {
+      await logBitacora({
+        type: "ENTREGA_TALLER",
+        itemName: ticket.itemName,
+        quantity: ticket.quantity,
+        inventoryItemId: ticket.inventoryItemId,
+        workshopItemId: ticket.id,
+        userId: actor.id,
+        fromWarehouse: ticket.warehouse || DEFAULT_WAREHOUSE,
+        toWarehouse: "Taller",
+        notes: `Recibido en taller por ${actor.name}: ${ticket.issue}${ticket.notes ? ` · ${ticket.notes}` : ""}`,
+        photos,
+        toStatus: "EN_REVISION",
+      }).catch(() => {});
+    }
+
+    const totalUnits = result.reduce((sum, t) => sum + t.quantity, 0);
+    const single = result.length === 1;
+    const message = single
+      ? `"${result[0].itemName}" registrado en taller (${result[0].quantity} u). Inventario actualizado: disponible ${result[0].inventoryItem?.quantity ?? ""} · en taller ${result[0].inventoryItem?.repairQty ?? ""}.`
+      : `${result.length} ítems registrados en taller · ${totalUnits} unidades. Inventario actualizado.`;
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: single ? result[0] : result,
+        ...(single ? { item: result[0] } : {}),
+        message,
+      },
+      { status: 201 }
+    );
   } catch (error) {
+    if (error instanceof WorkshopError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     console.error("Error en workshop POST:", error);
     return NextResponse.json({ success: false, error: "Error interno" }, { status: 500 });
   }
+}
+
+async function resolveTechnicianId(): Promise<string> {
+  const jose = await prisma.user.findFirst({
+    where: { name: { contains: "Marroquin", mode: "insensitive" }, active: true },
+    select: { id: true },
+  });
+  return jose?.id || "";
 }

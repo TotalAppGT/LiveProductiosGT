@@ -166,7 +166,11 @@ export async function POST(request: NextRequest) {
     let imported = 0;
     let removed = 0;
     if (replace) {
-      const deleted = await prisma.workshopItem.deleteMany({});
+      // Solo reemplaza los registros importados de la hoja; los tickets
+      // capturados desde el sistema (SISTEMA) no se tocan.
+      const deleted = await prisma.workshopItem.deleteMany({
+        where: { source: { in: ["HOJA_TALLER", "HOJA_H"] } },
+      });
       removed = deleted.count;
       await prisma.workshopItem.createMany({ data });
       imported = data.length;

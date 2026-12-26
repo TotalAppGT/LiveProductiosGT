@@ -14,6 +14,14 @@ class LossError extends Error {
   }
 }
 
+const lossInclude = {
+  order: { select: { id: true, orderNumber: true, clientName: true } },
+  reportedBy: { select: { id: true, name: true } },
+  inventoryItem: {
+    select: { id: true, name: true, quantity: true, section: true, category: true, warehouse: true, location: true },
+  },
+} as const;
+
 async function getInventoryActor(userId: string) {
   const actor = await prisma.user.findUnique({
     where: { id: userId },
@@ -43,32 +51,36 @@ export async function GET(request: NextRequest) {
 
     const sp = new URL(request.url).searchParams;
     const search = (sp.get("search") || "").trim();
+    const from = parseDateOnly(sp.get("from"));
+    const to = parseDateOnly(sp.get("to"));
     const rawLimit = Number.parseInt(sp.get("limit") || "100", 10);
     const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100));
 
-    const where = search
-      ? {
-          OR: [
-            { itemName: { contains: search, mode: "insensitive" as const } },
-            { eventName: { contains: search, mode: "insensitive" as const } },
-            { reason: { contains: search, mode: "insensitive" as const } },
-            { notes: { contains: search, mode: "insensitive" as const } },
-          ],
-        }
-      : {};
+    const filters: Record<string, unknown>[] = [];
+    if (search) {
+      filters.push({
+        OR: [
+          { itemName: { contains: search, mode: "insensitive" } },
+          { eventName: { contains: search, mode: "insensitive" } },
+          { reason: { contains: search, mode: "insensitive" } },
+          { notes: { contains: search, mode: "insensitive" } },
+        ],
+      });
+    }
+    if (from || to) {
+      const range: { gte?: Date; lte?: Date } = {};
+      if (from) range.gte = new Date(`${String(sp.get("from")).trim()}T00:00:00.000Z`);
+      if (to) range.lte = new Date(`${String(sp.get("to")).trim()}T23:59:59.999Z`);
+      filters.push({ createdAt: range });
+    }
+    const where = filters.length ? { AND: filters } : {};
 
     const [losses, summary] = await Promise.all([
       prisma.inventoryLoss.findMany({
         where,
         orderBy: { createdAt: "desc" },
         take: limit,
-        include: {
-          order: { select: { id: true, orderNumber: true, clientName: true } },
-          reportedBy: { select: { id: true, name: true } },
-          inventoryItem: {
-            select: { id: true, name: true, quantity: true, section: true, category: true, warehouse: true, location: true },
-          },
-        },
+        include: lossInclude,
       }),
       prisma.inventoryLoss.aggregate({
         where,
@@ -103,121 +115,159 @@ export async function POST(request: NextRequest) {
     const actor = await getInventoryActor(auth.payload.userId);
 
     const body = await request.json().catch(() => ({}));
-    const inventoryItemId = String(body.inventoryItemId || "").trim();
-    const quantity = Number(body.quantity);
+    const rawItems = Array.isArray(body.items)
+      ? body.items
+      : [{ inventoryItemId: body.inventoryItemId, quantity: body.quantity }];
+    if (!rawItems.length) throw new LossError("Agrega al menos un ítem a la pérdida", 400);
+    if (rawItems.length > 100) throw new LossError("Máximo 100 ítems por registro", 400);
+
+    const requested = new Map<string, number>();
+    for (const raw of rawItems) {
+      const id = String(raw?.inventoryItemId || "").trim();
+      const qty = Number(raw?.quantity);
+      if (!id) throw new LossError("Selecciona un ítem del inventario", 400);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        throw new LossError("Cada cantidad debe ser un número entero mayor a 0", 400);
+      }
+      if (requested.has(id)) {
+        throw new LossError("Hay un ítem repetido en la lista; únelo en una sola línea", 400);
+      }
+      requested.set(id, qty);
+    }
+
     const orderId = body.orderId ? String(body.orderId).trim() : null;
     const eventNameInput = String(body.eventName || "").trim().slice(0, 200);
     const reason = String(body.reason || "").trim().slice(0, 200) || null;
     const notes = String(body.notes || "").trim().slice(0, 1000) || null;
     const eventDateInput = parseDateOnly(body.eventDate);
-
-    if (!inventoryItemId) throw new LossError("Selecciona el ítem del inventario", 400);
-    if (!Number.isInteger(quantity) || quantity <= 0) {
-      throw new LossError("La cantidad debe ser un número entero mayor a 0", 400);
-    }
     if (!orderId && !eventNameInput) {
       throw new LossError("Selecciona o escribe el evento donde ocurrió la pérdida", 400);
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const item = await tx.inventoryItem.findUnique({ where: { id: inventoryItemId } });
-      if (!item) throw new LossError("Ítem de inventario no encontrado", 404);
-      if (quantity > item.quantity) {
-        throw new LossError(`Solo hay ${item.quantity} unidad(es) disponible(s) de "${item.name}". No se descontó nada.`, 400);
-      }
-
       const order = orderId
-        ? await tx.order.findUnique({ where: { id: orderId }, select: { id: true, orderNumber: true, eventName: true, eventDate: true, clientName: true } })
+        ? await tx.order.findUnique({
+            where: { id: orderId },
+            select: { id: true, orderNumber: true, eventName: true, eventDate: true, clientName: true },
+          })
         : null;
       if (orderId && !order) throw new LossError("El evento/cuadro seleccionado no existe", 404);
       const eventName = order?.eventName || eventNameInput;
       if (!eventName) throw new LossError("El nombre del evento es requerido", 400);
       const eventDate = order?.eventDate || eventDateInput;
 
-      const changed = await tx.inventoryItem.updateMany({
-        where: { id: item.id, quantity: { gte: quantity } },
-        data: {
-          quantity: { decrement: quantity },
-          lostQty: { increment: quantity },
-        },
-      });
-      if (changed.count === 0) {
-        throw new LossError("El inventario cambió mientras se guardaba. Revisa la cantidad disponible e intenta de nuevo.", 409);
+      const items = await tx.inventoryItem.findMany({ where: { id: { in: [...requested.keys()] } } });
+      const byId = new Map(items.map((item) => [item.id, item]));
+      for (const [id, qty] of requested) {
+        const item = byId.get(id);
+        if (!item) throw new LossError("Uno de los ítems seleccionados no existe en el inventario", 404);
+        if (qty > item.quantity) {
+          throw new LossError(
+            `Solo hay ${item.quantity} unidad(es) disponible(s) de "${item.name}". No se descontó nada.`,
+            400
+          );
+        }
       }
 
-      const updated = await tx.inventoryItem.findUniqueOrThrow({ where: { id: item.id } });
-      const loss = await tx.inventoryLoss.create({
-        data: {
-          inventoryItemId: item.id,
-          itemName: item.name,
-          quantity,
-          orderId: order?.id || null,
-          eventName,
-          eventDate,
-          reason,
-          notes,
-          stockBefore: updated.quantity + quantity,
-          stockAfter: updated.quantity,
-          reportedById: actor.id,
-        },
-        include: {
-          order: { select: { id: true, orderNumber: true, clientName: true } },
-          reportedBy: { select: { id: true, name: true } },
-          inventoryItem: { select: { id: true, name: true, quantity: true, section: true, category: true, warehouse: true, location: true } },
-        },
-      });
-
-      await tx.inventoryMovement.create({
-        data: {
-          inventoryItemId: item.id,
-          itemName: item.name,
-          type: "PERDIDA",
-          fromWarehouse: item.warehouse || item.location || null,
-          toWarehouse: "Pérdida",
-          quantity,
-          note: `Pérdida en evento: ${eventName}${reason ? ` · ${reason}` : ""}${notes ? ` · ${notes}` : ""}`,
-          userId: actor.id,
-        },
-      });
-
-      return { loss, updated };
+      const losses = [];
+      const updatedItems = [];
+      for (const [id, qty] of requested) {
+        const item = byId.get(id)!;
+        const changed = await tx.inventoryItem.updateMany({
+          where: { id: item.id, quantity: { gte: qty } },
+          data: {
+            quantity: { decrement: qty },
+            lostQty: { increment: qty },
+          },
+        });
+        if (changed.count === 0) {
+          throw new LossError(
+            `El inventario de "${item.name}" cambió mientras se guardaba. Revisa la cantidad disponible e intenta de nuevo.`,
+            409
+          );
+        }
+        const updated = await tx.inventoryItem.findUniqueOrThrow({ where: { id: item.id } });
+        const loss = await tx.inventoryLoss.create({
+          data: {
+            inventoryItemId: item.id,
+            itemName: item.name,
+            quantity: qty,
+            orderId: order?.id || null,
+            eventName,
+            eventDate,
+            reason,
+            notes,
+            stockBefore: updated.quantity + qty,
+            stockAfter: updated.quantity,
+            reportedById: actor.id,
+          },
+          include: lossInclude,
+        });
+        await tx.inventoryMovement.create({
+          data: {
+            inventoryItemId: item.id,
+            itemName: item.name,
+            type: "PERDIDA",
+            fromWarehouse: item.warehouse || item.location || null,
+            toWarehouse: "Pérdida",
+            quantity: qty,
+            note: `Pérdida en evento: ${eventName}${reason ? ` · ${reason}` : ""}${notes ? ` · ${notes}` : ""}`,
+            userId: actor.id,
+          },
+        });
+        losses.push(loss);
+        updatedItems.push(updated);
+      }
+      return { losses, updatedItems };
     });
 
-    await logBitacora({
-      type: "PERDIDA",
-      itemName: result.loss.itemName,
-      quantity: result.loss.quantity,
-      inventoryItemId: result.loss.inventoryItemId,
-      orderId: result.loss.orderId,
-      fromWarehouse: result.loss.inventoryItem?.warehouse || result.loss.inventoryItem?.location || null,
-      toWarehouse: "Pérdida",
-      userId: actor.id,
-      notes: `Pérdida registrada por ${actor.name} en evento "${result.loss.eventName}"${result.loss.reason ? ` · ${result.loss.reason}` : ""}${result.loss.notes ? ` · ${result.loss.notes}` : ""} · Inventario ${result.loss.stockBefore} → ${result.loss.stockAfter}`,
-      metadata: {
-        lossId: result.loss.id,
-        eventName: result.loss.eventName,
-        orderId: result.loss.orderId || "",
-        stockBefore: result.loss.stockBefore,
-        stockAfter: result.loss.stockAfter,
-        quantity: result.loss.quantity,
-      },
-    });
+    for (const loss of result.losses) {
+      await logBitacora({
+        type: "PERDIDA",
+        itemName: loss.itemName,
+        quantity: loss.quantity,
+        inventoryItemId: loss.inventoryItemId,
+        orderId: loss.orderId,
+        fromWarehouse: loss.inventoryItem?.warehouse || loss.inventoryItem?.location || null,
+        toWarehouse: "Pérdida",
+        userId: actor.id,
+        notes: `Pérdida registrada por ${actor.name} en evento "${loss.eventName}"${loss.reason ? ` · ${loss.reason}` : ""}${loss.notes ? ` · ${loss.notes}` : ""} · Inventario ${loss.stockBefore} → ${loss.stockAfter}`,
+        metadata: {
+          lossId: loss.id,
+          eventName: loss.eventName,
+          orderId: loss.orderId || "",
+          stockBefore: loss.stockBefore,
+          stockAfter: loss.stockAfter,
+          quantity: loss.quantity,
+        },
+      });
+    }
 
+    const totalQuantity = result.losses.reduce((sum, loss) => sum + loss.quantity, 0);
     await prisma.activity.create({
       data: {
         userId: actor.id,
         action: "PERDIDA_INVENTARIO",
         resource: "INVENTORY",
-        resourceId: result.loss.inventoryItemId,
-        details: `Pérdida: ${result.loss.quantity} × ${result.loss.itemName} en "${result.loss.eventName}" · inventario ${result.loss.stockBefore} → ${result.loss.stockAfter}`,
+        resourceId: result.losses[0]?.inventoryItemId || null,
+        details: `Pérdidas (${result.losses.length} ítems, ${totalQuantity} u): ${result.losses.map((loss) => `${loss.quantity} × ${loss.itemName}`).join(", ")} · Evento: ${result.losses[0]?.eventName || ""}`,
       },
     }).catch(() => {});
+
+    const single = result.losses.length === 1;
+    const message = single
+      ? `Pérdida registrada: ${result.losses[0].quantity} × ${result.losses[0].itemName}. Inventario actualizado: ${result.losses[0].stockBefore} → ${result.losses[0].stockAfter}.`
+      : `Pérdidas registradas: ${result.losses.length} ítems · ${totalQuantity} unidades. Inventario actualizado.`;
 
     return NextResponse.json(
       {
         success: true,
-        data: { loss: result.loss, item: result.updated },
-        message: `Pérdida registrada: ${result.loss.quantity} × ${result.loss.itemName}. Inventario actualizado: ${result.loss.stockBefore} → ${result.loss.stockAfter}.`,
+        data: {
+          losses: result.losses,
+          items: result.updatedItems,
+          ...(single ? { loss: result.losses[0], item: result.updatedItems[0] } : {}),
+        },
+        message,
       },
       { status: 201 }
     );

@@ -205,6 +205,7 @@ model User {
   workshopCreated   WorkshopItem[]       @relation("WorkshopCreator")
   workshopDelivered WorkshopItem[]       @relation("WorkshopDeliverer")
   workshopReceived  WorkshopItem[]       @relation("WorkshopReceiver")
+  workshopLogs      WorkshopLog[]        @relation("WorkshopLogUser")
   warehouses        Warehouse[]          @relation("WarehouseManager")
   approvalsRequested ApprovalRequest[]   @relation("ApprovalRequester")
   approvalsApproved  ApprovalRequest[]   @relation("ApprovalApprover")
@@ -648,9 +649,27 @@ model WorkshopItem {
 
   approvalRequests ApprovalRequest[]
   bitacora         BitacoraEntry[]
+  logs             WorkshopLog[]
 
   @@index([status])
   @@index([inventoryItemId])
+}
+
+// Bitácora lineal de taller: entrada, recepción, reparación, comentarios y devolución.
+model WorkshopLog {
+  id             String       @id @default(cuid())
+  workshopItemId String
+  workshopItem   WorkshopItem @relation(fields: [workshopItemId], references: [id], onDelete: Cascade)
+  action         String
+  comment        String?      @db.Text
+  quantity       Int          @default(0)
+  status         String?
+  userId         String
+  user           User         @relation("WorkshopLogUser", fields: [userId], references: [id])
+  createdAt      DateTime     @default(now())
+
+  @@index([workshopItemId, createdAt])
+  @@index([createdAt])
 }
 
 model Cobro {

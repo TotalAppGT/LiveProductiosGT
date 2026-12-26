@@ -96,6 +96,7 @@ export default function InventarioPage() {
   const [needsConsolidated, setNeedsConsolidated] = useState<any[]>([]);
   const [needsView, setNeedsView] = useState<"week" | "consolidated">("week");
   const [showReport, setShowReport] = useState(false);
+  const [showMoreTools, setShowMoreTools] = useState(false);
   const [reportStatus, setReportStatus] = useState("ALL");
   const [reportWarehouse, setReportWarehouse] = useState("");
   const [reportSection, setReportSection] = useState("");
@@ -304,13 +305,18 @@ export default function InventarioPage() {
   }
 
   async function syncInventory() {
-    if (!confirm("Esto actualizará cantidades, taller y perdidos desde la hoja y sobrescribirá los ajustes del sistema. ¿Continuar?")) return;
+    if (
+      !confirm(
+        "Esto actualiza el catálogo desde la hoja de Google (nombres, secciones y nuevos ítems) SIN tocar las cantidades, taller ni pérdidas del sistema.\n\n¿Continuar?"
+      )
+    )
+      return;
     setSyncing(true);
     try {
       const res = await fetch("/api/inventory/import", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: true, preserveQuantities: false }),
+        body: JSON.stringify({ source: "google", mode: "sync", zeroMissing: false, preserveQuantities: true }),
       });
       const json = await res.json();
       if (json.success) {
@@ -704,10 +710,32 @@ export default function InventarioPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={syncInventory} isLoading={syncing}>
-            Sincronizar Sheets
+            Sincronizar catálogo
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setShowReport(true)}>
+            📊 Reportes
+          </Button>
+          <Button variant="outline" size="sm" onClick={downloadLossReport}>
+            📕 Pérdidas
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<Plus className="h-4 w-4" />}
+            onClick={() => setShowAddModal(true)}
+          >
+            Agregar Ítem
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setShowMoreTools((v) => !v)}>
+            {showMoreTools ? "Ocultar herramientas" : "Más herramientas"}
+          </Button>
+        </div>
+      </div>
+
+      {showMoreTools && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-3">
           <Button variant="outline" size="sm" leftIcon={<Upload className="h-4 w-4" />} onClick={() => setShowImportModal(true)}>
-            Importar
+            Importar Excel/CSV
           </Button>
           <Button variant="outline" size="sm" onClick={() => { setShowLogistics(true); loadMovements(); }}>
             🚚 Logística
@@ -720,12 +748,6 @@ export default function InventarioPage() {
           </Button>
           <Button variant="outline" size="sm" onClick={() => { setShowNeeds(true); loadNeeds(); }}>
             🧾 Faltantes
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setShowReport(true)}>
-            📊 Reportes
-          </Button>
-          <Button variant="outline" size="sm" onClick={downloadLossReport}>
-            📕 Pérdidas
           </Button>
           <Button
             variant="outline"
@@ -748,16 +770,8 @@ export default function InventarioPage() {
           >
             📷 Fotos pendientes ({pendingPhotos.length})
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => setShowAddModal(true)}
-          >
-            Agregar Ítem
-          </Button>
         </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         {[
@@ -1621,6 +1635,26 @@ export default function InventarioPage() {
                   <option key={s as string} value={s as string}>{s}</option>
                 ))}
               </select>
+            </div>
+          </div>
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/10">
+            <p className="text-sm font-medium text-blue-800 dark:text-blue-200">Reportes por fecha (PDF)</p>
+            <p className="text-xs text-blue-700 dark:text-blue-300 mb-2">
+              Pérdidas y taller se filtran por mes o rango de fechas y muestran la bitácora completa de cada ítem.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href="/perdidas"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              >
+                📕 Ir a Pérdidas (PDF)
+              </a>
+              <a
+                href="/taller"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              >
+                🧰 Ir a Taller (PDF)
+              </a>
             </div>
           </div>
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/10">

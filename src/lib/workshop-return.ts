@@ -20,8 +20,14 @@ export async function returnWorkshopToBodega(opts: {
   returnedAt?: string | Date | null;
 }): Promise<ReturnResult> {
   const { workshopItemId, qty, toWarehouse, userId, notes, photos, inventoryItemId, returnedAt } = opts;
-  const current = await prisma.workshopItem.findUnique({ where: { id: workshopItemId } });
+  const current = await prisma.workshopItem.findUnique({
+    where: { id: workshopItemId },
+    include: { inventoryItem: { select: { warehouse: true } } },
+  });
   if (!current) return { ok: false, error: "Registro no encontrado", status: 404 };
+  if (current.status === "DESCARTADO") {
+    return { ok: false, error: "Este registro ya fue descartado y no puede devolverse", status: 400 };
+  }
 
   const when = returnedAt ? new Date(returnedAt) : new Date();
   const returnDate = isNaN(when.getTime()) ? new Date() : when;
@@ -35,7 +41,7 @@ export async function returnWorkshopToBodega(opts: {
     remaining,
     Math.max(1, Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : remaining)
   );
-  const destino = toWarehouse || DEFAULT_WAREHOUSE;
+  const destino = toWarehouse || current.warehouse || current.inventoryItem?.warehouse || DEFAULT_WAREHOUSE;
   const newReturned = already + returnedQty;
   const full = newReturned >= current.quantity;
 
@@ -56,13 +62,18 @@ export async function returnWorkshopToBodega(opts: {
     const inv = await prisma.inventoryItem.findUnique({ where: { id: invId } });
     if (inv) {
       movedQty = Math.min(returnedQty, inv.repairQty);
+      const repairLeft = inv.repairQty - movedQty;
+      const nextQuantity = inv.quantity + movedQty;
+      const nextStatus = repairLeft > 0 && nextQuantity <= 0 ? "EN_REPARACION" : "DISPONIBLE";
+      const nextLocation = repairLeft > 0 ? (nextQuantity > 0 ? inv.location : "Taller") : destino;
       await prisma.inventoryItem.update({
         where: { id: inv.id },
         data: {
-          quantity: inv.quantity + movedQty,
-          repairQty: inv.repairQty - movedQty,
-          status: "DISPONIBLE",
-          location: destino,
+          quantity: nextQuantity,
+          repairQty: repairLeft,
+          repairResponsible: repairLeft > 0 ? inv.repairResponsible : null,
+          status: nextStatus as never,
+          location: nextLocation,
           warehouse: destino,
         },
       });
@@ -105,6 +116,27 @@ export async function returnWorkshopToBodega(opts: {
   }
 
   const workshop = await prisma.workshopItem.update({ where: { id: current.id }, data });
+
+  const logComment = [
+    `Entregado a bodega: ${returnedQty} u · ${destino}`,
+    movedQty !== returnedQty
+      ? `Inventario actualizado: ${movedQty} u (el resto no estaba en reparación)`
+      : "",
+    notes || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  await prisma.workshopLog.create({
+    data: {
+      workshopItemId: current.id,
+      action: "DEVUELTO_A_BODEGA",
+      comment: logComment,
+      quantity: returnedQty,
+      status: workshop.status,
+      userId,
+    },
+  }).catch(() => {});
 
   await logBitacora({
     type: "RECIBIDO",

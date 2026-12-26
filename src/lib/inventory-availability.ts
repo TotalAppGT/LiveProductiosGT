@@ -8,10 +8,10 @@ export interface AvailabilityRow {
   name: string;
   section: string | null;
   category: string;
-  total: number;
+  total: number;     // equipo físico total (disponible + en taller)
   committed: number; // en otros cuadros activos que se solapan con el rango
-  repair: number;    // en reparación / dañado / perdido
-  available: number; // total - committed - repair
+  repair: number;    // en taller / reparación (repairQty)
+  available: number; // disponible real (quantity) - committed
 }
 
 // El inventario se usa/arma desde el DÍA ANTERIOR al evento.
@@ -44,7 +44,7 @@ export async function computeAvailability(
   excludeOrderId?: string
 ): Promise<AvailabilityRow[]> {
   const items = await prisma.inventoryItem.findMany({
-    select: { id: true, name: true, section: true, category: true, quantity: true, status: true },
+    select: { id: true, name: true, section: true, category: true, quantity: true, repairQty: true, status: true },
   });
 
   const orders = await prisma.order.findMany({
@@ -61,17 +61,19 @@ export async function computeAvailability(
   }
 
   return items.map((i) => {
-    const repair = i.status === "EN_REPARACION" || i.status === "DANADO" || i.status === "PERDIDO" ? i.quantity : 0;
+    // En el sistema, quantity = unidades disponibles reales y repairQty = unidades en taller.
+    // Las unidades en taller ya no están en quantity, por lo que no se restan dos veces.
+    const repair = i.repairQty || 0;
     const c = committed.get(i.id) || 0;
     return {
       id: i.id,
       name: i.name,
       section: i.section,
       category: i.category,
-      total: i.quantity,
+      total: i.quantity + repair,
       committed: c,
       repair,
-      available: Math.max(0, i.quantity - c - repair),
+      available: Math.max(0, i.quantity - c),
     };
   });
 }

@@ -169,13 +169,15 @@ export async function POST(request: NextRequest) {
       const inv = await prisma.inventoryItem.findUnique({ where: { id: matched.id } });
       if (inv) {
         const move = Math.min(quantity, inv.quantity);
+        const left = inv.quantity - move;
         await prisma.inventoryItem.update({
           where: { id: inv.id },
           data: {
-            quantity: inv.quantity - move,
+            quantity: left,
             repairQty: inv.repairQty + move,
-            status: "EN_REPARACION",
-            location: "Taller",
+            repairResponsible: "Jose Marroquin",
+            status: left > 0 ? "DISPONIBLE" : "EN_REPARACION",
+            location: left > 0 ? inv.location : "Taller",
           },
         });
         await prisma.inventoryMovement
@@ -208,6 +210,26 @@ export async function POST(request: NextRequest) {
       if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: result.status });
       return NextResponse.json({ success: true, data: result.workshop, message: `Devuelto a ${warehouse}` });
     }
+
+    await prisma.workshopLog
+      .create({
+        data: {
+          workshopItemId: ticket.id,
+          action: existing ? "ACTUALIZACION_FORMULARIO" : "RECEPCION_TALLER",
+          comment: [
+            `Formulario de taller: ${status}`,
+            observation ? `Observación: ${observation}` : "",
+            data.issue ? `Problema: ${data.issue}` : "",
+            notes || "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          quantity,
+          status,
+          userId: actorId,
+        },
+      })
+      .catch(() => {});
 
     await logBitacora({
       type: existing ? "AJUSTE" : "ENTREGA_TALLER",
