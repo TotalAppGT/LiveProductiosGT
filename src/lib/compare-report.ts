@@ -553,6 +553,15 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
     (t.eventName || "").trim() ||
     tName ||
     "Cliente";
+  const saleTabName = (() => {
+    const full = `Sale de bodega - ${targetClient}`;
+    if (full.length <= 31) return full;
+    const shortDash = `Sale bodega - ${targetClient}`;
+    if (shortDash.length <= 31) return shortDash;
+    const shortNoDash = `Sale bodega ${targetClient}`;
+    if (shortNoDash.length <= 31) return shortNoDash;
+    return full;
+  })();
   const sourceLines = data.lines?.source ?? [];
   const targetLines = data.lines?.target ?? [];
   const lineEntries = (lines: CompareLine[], pick: (line: CompareLine) => number): QtyDescriptionEntry[] =>
@@ -624,7 +633,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
     },
     {
       key: "camion",
-      name: unique(`Sale de bodega - ${targetClient}`, 60),
+      name: unique(saleTabName, 60),
       rows: pairCamionH.rows,
       widths: [12, 70],
       headerRows: [0],
