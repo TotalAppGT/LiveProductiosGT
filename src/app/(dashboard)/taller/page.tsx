@@ -62,7 +62,19 @@ const ACTION_LABELS: Record<string, string> = {
 const OPEN_STATUSES = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"];
 const CLOSED_STATUSES = ["DEVUELTO_A_BODEGA", "DESCARTADO"];
 
-type CartLine = { inventoryItemId: string; quantity: number; issue: string };
+type CartLine = {
+  inventoryItemId: string;
+  quantity: number;
+  issue: string;
+  diagnostic: string;
+  status: string; // EN_REVISION | EN_REPARACION | REPARADO
+  needsPart: boolean;
+  partName: string;
+  partStatus: string; // PENDIENTE | COMPRADO
+  partNotes: string;
+  notes: string;
+  photos: string[];
+};
 
 type CommentAction = "COMENTARIO" | "REPARADO" | "NO_REPARADO" | "DESCARTADO";
 
@@ -110,6 +122,27 @@ function currentMonthInput() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function todayInput() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function emptyCartLine(inventoryItemId: string): CartLine {
+  return {
+    inventoryItemId,
+    quantity: 1,
+    issue: "",
+    diagnostic: "",
+    status: "EN_REVISION",
+    needsPart: false,
+    partName: "",
+    partStatus: "PENDIENTE",
+    partNotes: "",
+    notes: "",
+    photos: [],
+  };
+}
+
 function compressImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -150,6 +183,7 @@ export default function TallerPage() {
   const [invSearch, setInvSearch] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [assignedToId, setAssignedToId] = useState("");
+  const [receivedDate, setReceivedDate] = useState(todayInput());
   const [intakePhotos, setIntakePhotos] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [lastResult, setLastResult] = useState<{
@@ -264,7 +298,11 @@ export default function TallerPage() {
   const filteredOpen = useMemo(() => {
     const q = norm(ticketSearch.trim());
     return openItems.filter((item: any) => {
-      if (statusFilter !== "TODOS" && item.status !== statusFilter) return false;
+      if (statusFilter === "REPUESTOS") {
+        if (!(item.needsPart && item.partStatus === "PENDIENTE")) return false;
+      } else if (statusFilter !== "TODOS" && item.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       const haystack = norm(
         [
@@ -272,6 +310,7 @@ export default function TallerPage() {
           item.issue,
           item.diagnostic,
           item.partName,
+          item.partNotes,
           item.notes,
           item.inventoryItem?.section,
           item.assignedTo?.name,
@@ -324,8 +363,12 @@ export default function TallerPage() {
           l.inventoryItemId === item.id ? { ...l, quantity: Math.min(item.quantity, l.quantity + 1) } : l
         );
       }
-      return [...prev, { inventoryItemId: item.id, quantity: 1, issue: "" }];
+      return [...prev, emptyCartLine(item.id)];
     });
+  }
+
+  function updateLine(id: string, patch: Partial<CartLine>) {
+    setCart((prev) => prev.map((l) => (l.inventoryItemId === id ? { ...l, ...patch } : l)));
   }
 
   function setLineQty(id: string, next: number) {
@@ -339,10 +382,6 @@ export default function TallerPage() {
     setCart((prev) =>
       prev.map((l) => (l.inventoryItemId === id ? { ...l, quantity: Math.max(1, Math.floor(next)) } : l))
     );
-  }
-
-  function setLineIssue(id: string, issue: string) {
-    setCart((prev) => prev.map((l) => (l.inventoryItemId === id ? { ...l, issue } : l)));
   }
 
   function removeLine(id: string) {
@@ -366,18 +405,29 @@ export default function TallerPage() {
         return;
       }
       if (!line.issue.trim()) {
-        toast.error(`Escribe el problema de "${inv.name}"`);
+        toast.error(`Escribe por qué se fue a taller "${inv.name}" (problema)`);
+        return;
+      }
+      if (line.needsPart && !line.partName.trim()) {
+        toast.error(`Escribe cuál es el repuesto que necesita "${inv.name}"`);
         return;
       }
     }
+    const STATUS_SHORT: Record<string, string> = {
+      EN_REVISION: "en revisión",
+      EN_REPARACION: "en reparación",
+      REPARADO: "reparado (listo para bodega)",
+    };
     const linesText = cart
       .map((line) => {
         const inv = inventory.find((i: any) => i.id === line.inventoryItemId)!;
-        return `• ${line.quantity} × ${inv.name} (disponible ${inv.quantity} → ${inv.quantity - line.quantity})`;
+        return `• ${line.quantity} × ${inv.name} (disponible ${inv.quantity} → ${inv.quantity - line.quantity}) · ${
+          STATUS_SHORT[line.status] || line.status
+        }${line.needsPart ? ` · repuesto: ${line.partName.trim()}` : ""}`;
       })
       .join("\n");
     const ok = window.confirm(
-      `¿Registrar ${cart.length} ítem(s) en taller?\n\n${linesText}\n\nLas unidades salen de disponible y pasan a “en taller” (no disponibles para cuadros).`
+      `¿Registrar ${cart.length} ítem(s) en taller?\n\nFecha de recepción: ${receivedDate}\n${linesText}\n\nLas unidades salen de disponible y pasan a “en taller” (no disponibles para cuadros).`
     );
     if (!ok) return;
 
@@ -392,6 +442,15 @@ export default function TallerPage() {
             inventoryItemId: line.inventoryItemId,
             quantity: line.quantity,
             issue: line.issue.trim(),
+            diagnostic: line.diagnostic.trim() || undefined,
+            status: line.status,
+            needsPart: line.needsPart,
+            partName: line.needsPart ? line.partName.trim() : undefined,
+            partStatus: line.needsPart ? line.partStatus : "NO_REQUIERE",
+            partNotes: line.needsPart ? line.partNotes.trim() || undefined : undefined,
+            notes: line.notes.trim() || undefined,
+            receivedAt: receivedDate || undefined,
+            photos: line.photos,
           })),
           assignedToId: assignedToId || jose?.id || null,
           photos: intakePhotos,
@@ -416,6 +475,7 @@ export default function TallerPage() {
       setCart([]);
       setInvSearch("");
       setIntakePhotos([]);
+      setReceivedDate(todayInput());
       await fetchData();
     } catch {
       toast.error("Error de conexión al registrar en taller");
@@ -1048,17 +1108,154 @@ export default function TallerPage() {
                           </button>
                           <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">unidades a taller</span>
                         </div>
-                        <div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                              ¿Por qué se fue a taller? (problema reportado) *
+                            </label>
+                            <textarea
+                              value={line.issue}
+                              onChange={(e) => updateLine(inv.id, { issue: e.target.value })}
+                              placeholder="Ej: no enciende, cable roto, humedad, sensor dañado, mantenimiento…"
+                              rows={2}
+                              maxLength={500}
+                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                              Diagnóstico inicial (opcional)
+                            </label>
+                            <textarea
+                              value={line.diagnostic}
+                              onChange={(e) => updateLine(inv.id, { diagnostic: e.target.value })}
+                              placeholder="Ej: fuente quemada, integrado dañado, falta ventilador…"
+                              rows={2}
+                              maxLength={1000}
+                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                              Estado al ingresar
+                            </label>
+                            <select
+                              value={line.status}
+                              onChange={(e) => updateLine(inv.id, { status: e.target.value })}
+                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                            >
+                              <option value="EN_REVISION">En revisión (hay que revisarlo)</option>
+                              <option value="EN_REPARACION">En reparación (ya se está reparando)</option>
+                              <option value="REPARADO">Reparado (listo para entregar a bodega)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                              Observaciones (opcional)
+                            </label>
+                            <input
+                              value={line.notes}
+                              onChange={(e) => updateLine(inv.id, { notes: e.target.value })}
+                              placeholder="Ej: entregado por…, accesorios, estado físico…"
+                              maxLength={1000}
+                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                          <input
+                            type="checkbox"
+                            checked={line.needsPart}
+                            onChange={(e) =>
+                              updateLine(inv.id, {
+                                needsPart: e.target.checked,
+                                partStatus: e.target.checked ? (line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE") : "NO_REQUIERE",
+                              })
+                            }
+                            className="h-4 w-4"
+                          />
+                          🧩 Necesita repuesto para repararse
+                        </label>
+
+                        {line.needsPart && (
+                          <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-red-200 dark:border-red-800 bg-white/70 dark:bg-gray-900/30 p-3">
+                            <div>
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Repuesto a comprar *
+                              </label>
+                              <input
+                                value={line.partName}
+                                onChange={(e) => updateLine(inv.id, { partName: e.target.value })}
+                                placeholder="Ej: fuente 24V, módulo LED, ventilador, potenciómetro…"
+                                maxLength={200}
+                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Estado del repuesto
+                              </label>
+                              <select
+                                value={line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE"}
+                                onChange={(e) => updateLine(inv.id, { partStatus: e.target.value })}
+                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                              >
+                                <option value="PENDIENTE">Pendiente de comprar</option>
+                                <option value="COMPRADO">Comprado / en camino</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Notas del repuesto (proveedor, costo, enlace, dónde conseguirlo)
+                              </label>
+                              <input
+                                value={line.partNotes}
+                                onChange={(e) => updateLine(inv.id, { partNotes: e.target.value })}
+                                placeholder="Ej: proveedor X, Q150, pedir por encargo…"
+                                maxLength={1000}
+                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white/70 dark:bg-gray-900/30 p-3">
                           <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                            problema reportado *
+                            Fotos del ítem (opcional)
                           </label>
                           <input
-                            value={line.issue}
-                            onChange={(e) => setLineIssue(inv.id, e.target.value)}
-                            placeholder="Ej: no enciende, cable roto, humedad, falta repuesto…"
-                            maxLength={500}
-                            className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white"
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            onChange={(e) =>
+                              addPhotos(e.target.files, (updater) =>
+                                updateLine(inv.id, { photos: updater(line.photos) })
+                              )
+                            }
+                            className="text-sm"
                           />
+                          {line.photos.length > 0 && (
+                            <div className="flex gap-2 mt-2 flex-wrap">
+                              {line.photos.map((p, idx) => (
+                                <div key={idx} className="relative">
+                                  <img src={p} alt="ítem" className="w-16 h-16 object-cover rounded border" />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateLine(inv.id, { photos: line.photos.filter((_, i) => i !== idx) })
+                                    }
+                                    className="absolute -top-1 -right-1 bg-white rounded-full border p-0.5"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -1071,9 +1268,20 @@ export default function TallerPage() {
             <section className="space-y-3">
               <div className="flex items-center gap-2">
                 <span className="h-6 w-6 rounded-full bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-xs font-bold flex items-center justify-center">3</span>
-                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">Técnico y fotos de entrega</span>
+                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">Fecha de recepción, técnico y fotos</span>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Fecha de recepción en taller
+                  </label>
+                  <input
+                    type="date"
+                    value={receivedDate}
+                    onChange={(e) => setReceivedDate(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white"
+                  />
+                </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Técnico asignado</label>
                   <select
@@ -1090,7 +1298,7 @@ export default function TallerPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fotos de entrega (opcional)</label>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fotos generales (opcional)</label>
                   <input
                     type="file"
                     accept="image/*"
@@ -1134,8 +1342,8 @@ export default function TallerPage() {
                   : "Registrar en taller y descontar inventario"}
             </Button>
             <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-              Las unidades pasan de disponible a “en taller” (no disponibles para cuadros) y queda registro en la bitácora con
-              usuario, fecha y comentario.
+              Las unidades pasan de disponible a “en taller” (no disponibles para cuadros). Se guarda fecha de recepción, problema,
+              diagnóstico, repuesto, fotos y observaciones en la bitácora con tu usuario.
             </p>
           </div>
         </Card>
@@ -1201,6 +1409,7 @@ export default function TallerPage() {
               className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
             >
               <option value="TODOS">Todos los estados</option>
+              <option value="REPUESTOS">🧩 Solo falta repuesto</option>
               <option value="EN_REVISION">En revisión</option>
               <option value="EN_REPARACION">En reparación</option>
               <option value="REPARADO">Reparado (listo)</option>
@@ -1458,6 +1667,7 @@ export default function TallerPage() {
               <option value="TODOS">Todos (abiertos y cerrados)</option>
               <option value="ABIERTOS">Solo abiertos (en taller)</option>
               <option value="CERRADOS">Solo cerrados (bodega / baja)</option>
+              <option value="REPUESTOS">🧩 Solo repuestos por comprar (lista de compras)</option>
             </select>
           </div>
           <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">

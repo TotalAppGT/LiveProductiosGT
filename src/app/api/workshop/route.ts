@@ -165,11 +165,20 @@ export async function POST(request: NextRequest) {
     }
 
     // ---- Registro directo (lineal) ----
+    const INITIAL_STATUSES = new Set(["EN_REVISION", "EN_REPARACION", "REPARADO"]);
     type ParsedLine = {
       inventoryItemId: string;
       quantity: number;
       issue: string;
       notes: string | null;
+      diagnostic: string | null;
+      needsPart: boolean;
+      partName: string | null;
+      partStatus: string;
+      partNotes: string | null;
+      status: string;
+      receivedAt: Date;
+      photos: string[];
     };
     const parsed: ParsedLine[] = [];
     const seen = new Set<string>();
@@ -188,7 +197,45 @@ export async function POST(request: NextRequest) {
       }
       const issue = (String(raw?.issue || sharedIssue || "").trim() || "Sin problema reportado").slice(0, 500);
       const notesText = String(raw?.notes ?? body.notes ?? "").trim().slice(0, 1000);
-      parsed.push({ inventoryItemId, quantity: qty, issue, notes: notesText || null });
+      const diagnostic = String(raw?.diagnostic ?? "").trim().slice(0, 1000) || null;
+
+      const partNameRaw = String(raw?.partName ?? "").trim().slice(0, 200);
+      const needsPart = raw?.needsPart !== undefined ? !!raw.needsPart : Boolean(partNameRaw);
+      const partName = needsPart ? partNameRaw || null : null;
+      const partStatus = !needsPart
+        ? "NO_REQUIERE"
+        : ["PENDIENTE", "COMPRADO"].includes(String(raw?.partStatus || "").toUpperCase())
+          ? String(raw.partStatus).toUpperCase()
+          : "PENDIENTE";
+      if (needsPart && raw?.partName !== undefined && !partNameRaw) {
+        throw new WorkshopError(`Ítem #${index + 1}: escribe cuál es el repuesto que se necesita`, 400);
+      }
+      const partNotes = needsPart ? String(raw?.partNotes ?? "").trim().slice(0, 1000) || null : null;
+
+      const statusRaw = String(raw?.status || "EN_REVISION").toUpperCase();
+      const status = INITIAL_STATUSES.has(statusRaw) ? statusRaw : "EN_REVISION";
+      const receivedAt = parseGuatemalaDate(raw?.receivedAt);
+      const linePhotos: string[] = (
+        Array.isArray(raw?.photos) && raw.photos.length ? raw.photos : photos
+      )
+        .map(String)
+        .filter(Boolean)
+        .slice(0, 4);
+
+      parsed.push({
+        inventoryItemId,
+        quantity: qty,
+        issue,
+        notes: notesText || null,
+        diagnostic,
+        needsPart,
+        partName,
+        partStatus,
+        partNotes,
+        status,
+        receivedAt,
+        photos: linePhotos,
+      });
     });
 
     const assignedToId = assignedToInput || (await resolveTechnicianId());
@@ -238,28 +285,40 @@ export async function POST(request: NextRequest) {
             category: inv.category,
             quantity: line.quantity,
             issue: line.issue,
-            status: "EN_REVISION",
+            diagnostic: line.diagnostic,
+            needsPart: line.needsPart,
+            partName: line.partName,
+            partStatus: line.partStatus,
+            partNotes: line.partNotes,
+            status: line.status,
             source: "SISTEMA",
             warehouse: inv.warehouse || DEFAULT_WAREHOUSE,
             assignedToId: assignedToId || null,
             createdById: actor.id,
             deliveredById: actor.id,
-            deliveredAt: new Date(),
-            deliveryPhotos: photos,
+            deliveredAt: line.receivedAt,
+            deliveryPhotos: line.photos,
             notes: line.notes,
             logs: {
               create: {
                 action: "RECEPCION_TALLER",
                 comment: [
                   `Recibido en taller: ${line.issue}`,
+                  line.diagnostic ? `Diagnóstico inicial: ${line.diagnostic}` : "",
+                  line.needsPart
+                    ? `Repuesto: ${line.partName || "por definir"} (${
+                        line.partStatus === "COMPRADO" ? "comprado / en camino" : "pendiente de comprar"
+                      })${line.partNotes ? ` · ${line.partNotes}` : ""}`
+                    : "",
                   line.notes || "",
                   `Inventario: ${inv.quantity} disponibles → ${inv.quantity - line.quantity} · ${inv.repairQty + line.quantity} en taller`,
                 ]
                   .filter(Boolean)
                   .join(" · "),
                 quantity: line.quantity,
-                status: "EN_REVISION",
+                status: line.status,
                 userId: actor.id,
+                createdAt: line.receivedAt,
               },
             },
           },
@@ -274,7 +333,9 @@ export async function POST(request: NextRequest) {
             fromWarehouse: inv.warehouse || DEFAULT_WAREHOUSE,
             toWarehouse: "Taller",
             quantity: line.quantity,
-            note: `Entrada a taller: ${line.issue}${line.notes ? ` · ${line.notes}` : ""}`,
+            note: `Entrada a taller: ${line.issue}${line.diagnostic ? ` · Diagnóstico: ${line.diagnostic}` : ""}${
+              line.needsPart ? ` · Repuesto: ${line.partName || "por definir"} (${line.partStatus})` : ""
+            }${line.notes ? ` · ${line.notes}` : ""}`,
             userId: actor.id,
           },
         });
@@ -293,9 +354,13 @@ export async function POST(request: NextRequest) {
         userId: actor.id,
         fromWarehouse: ticket.warehouse || DEFAULT_WAREHOUSE,
         toWarehouse: "Taller",
-        notes: `Recibido en taller por ${actor.name}: ${ticket.issue}${ticket.notes ? ` · ${ticket.notes}` : ""}`,
-        photos,
-        toStatus: "EN_REVISION",
+        notes: `Recibido en taller por ${actor.name}: ${ticket.issue}${
+          ticket.diagnostic ? ` · Diagnóstico inicial: ${ticket.diagnostic}` : ""
+        }${ticket.needsPart ? ` · Repuesto: ${ticket.partName || "por definir"} (${ticket.partStatus})` : ""}${
+          ticket.notes ? ` · ${ticket.notes}` : ""
+        }`,
+        photos: ticket.deliveryPhotos || photos,
+        toStatus: ticket.status,
       }).catch(() => {});
     }
 
@@ -321,6 +386,19 @@ export async function POST(request: NextRequest) {
     console.error("Error en workshop POST:", error);
     return NextResponse.json({ success: false, error: "Error interno" }, { status: 500 });
   }
+}
+
+function parseGuatemalaDate(value: unknown): Date {
+  const text = String(value ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const date = new Date(`${text}T12:00:00.000-06:00`);
+    if (Number.isFinite(date.getTime())) return date;
+  }
+  if (text) {
+    const date = new Date(text);
+    if (Number.isFinite(date.getTime())) return date;
+  }
+  return new Date();
 }
 
 async function resolveTechnicianId(): Promise<string> {

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { canManageInventory } from "@/lib/inventory-access";
 import { parseReportRange } from "@/lib/date-range";
-import { createPdf, pdfHeader, kpiRow, blockTitle, stampFooters } from "@/lib/pdf-utils";
+import { createPdf, pdfHeader, kpiRow, blockTitle, drawTable, stampFooters, type Cell } from "@/lib/pdf-utils";
 
 export const runtime = "nodejs";
 
@@ -96,16 +96,25 @@ export async function GET(request: NextRequest) {
     }
     const range = parseReportRange(sp);
     const statusFilter = (sp.get("status") || "TODOS").toUpperCase();
+    const partsOnly = statusFilter === "REPUESTOS";
 
     const where: Record<string, unknown> = {};
+    if (partsOnly) {
+      // Repuestos por comprar: tickets abiertos con repuesto pendiente.
+      where.needsPart = true;
+      where.partStatus = "PENDIENTE";
+      where.status = { notIn: CLOSED };
+    } else if (statusFilter === "ABIERTOS") {
+      where.status = { notIn: CLOSED };
+    } else if (statusFilter === "CERRADOS") {
+      where.status = { in: CLOSED };
+    }
     if (range.from || range.to) {
       const deliveredAt: { gte?: Date; lte?: Date } = {};
       if (range.from) deliveredAt.gte = range.from;
       if (range.to) deliveredAt.lte = range.to;
       where.deliveredAt = deliveredAt;
     }
-    if (statusFilter === "ABIERTOS") where.status = { notIn: CLOSED };
-    else if (statusFilter === "CERRADOS") where.status = { in: CLOSED };
 
     const tickets = await prisma.workshopItem.findMany({
       where,
@@ -126,6 +135,77 @@ export async function GET(request: NextRequest) {
     const totalUnits = tickets.reduce((sum, t) => sum + (t.quantity || 0), 0);
     const statusLabel =
       statusFilter === "ABIERTOS" ? "Solo abiertos" : statusFilter === "CERRADOS" ? "Solo cerrados" : "Todos los estados";
+
+    // Reporte dedicado de repuestos por comprar (lista de compras del taller).
+    if (partsOnly) {
+      const { doc: pdoc, done: pdone } = createPdf();
+      pdfHeader(
+        pdoc,
+        "Repuestos por comprar",
+        `${range.label} · ${nf(tickets.length)} repuesto(s) pendiente(s) de compra`
+      );
+      kpiRow(pdoc, [
+        { label: "Repuestos pendientes", value: nf(tickets.length), color: "#b91c1c" },
+        { label: "Equipos en taller", value: nf(totalUnits), color: "#c2410c" },
+        { label: "Con repuesto definido", value: nf(tickets.filter((t) => !!t.partName).length), color: "#1e40af" },
+        { label: "Por definir", value: nf(tickets.filter((t) => !t.partName).length), color: "#7f1d1d" },
+      ]);
+      if (tickets.length === 0) {
+        pdoc.moveDown(0.4);
+        pdoc
+          .font("Helvetica")
+          .fontSize(10)
+          .fillColor("#374151")
+          .text("No hay repuestos pendientes de compra en este período.", { width: 532 });
+      } else {
+        blockTitle(pdoc, "Lista de compras por ítem", "#b91c1c");
+        const partRows: Cell[][] = tickets.map((t) => [
+          { v: t.partName || "POR DEFINIR", bold: true, color: t.partName ? "#111827" : "#b91c1c" },
+          { v: `${t.itemName} · ${t.quantity} u` },
+          { v: t.partNotes || "—" },
+          { v: [t.issue, t.diagnostic].filter(Boolean).join(" · ") || "—" },
+          { v: `${fmtDate(t.deliveredAt)} · ${t.assignedTo?.name || "Sin asignar"}` },
+        ]);
+        drawTable(
+          pdoc,
+          [
+            { w: 128, t: "Repuesto a comprar" },
+            { w: 140, t: "Equipo / ítem" },
+            { w: 106, t: "Notas / proveedor / costo" },
+            { w: 98, t: "Problema / diagnóstico" },
+            { w: 60, t: "Ingreso" },
+          ],
+          partRows,
+          { headColor: "#b91c1c" }
+        );
+        blockTitle(pdoc, "Detalle de cada ticket", "#1e40af");
+        for (const t of tickets) {
+          pdoc.x = pdoc.page.margins.left;
+          pdoc
+            .font("Helvetica")
+            .fontSize(8.5)
+            .fillColor("#374151")
+            .text(
+              `• ${t.itemName} (${t.quantity} u) · Repuesto: ${t.partName || "por definir"} · Estado: ${
+                STATUS_LABELS[t.status] || t.status
+              } · Ingreso: ${fmtDate(t.deliveredAt)} · Técnico: ${t.assignedTo?.name || "Sin asignar"}${
+                t.partNotes ? ` · ${t.partNotes}` : ""
+              }`,
+              { width: 532 }
+            );
+          pdoc.moveDown(0.25);
+        }
+      }
+      stampFooters(pdoc, `Repuestos por comprar · ${range.shortLabel} · Live Productions GT`);
+      pdoc.end();
+      const pbuf = await pdone;
+      return new NextResponse(pbuf as unknown as BodyInit, {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="reporte-repuestos-${range.slug}.pdf"`,
+        },
+      });
+    }
 
     const { doc, done } = createPdf();
     pdfHeader(doc, "Reporte de taller", `${range.label} · ${statusLabel} · ${nf(tickets.length)} ticket(s)`);
