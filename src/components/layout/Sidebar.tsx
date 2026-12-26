@@ -39,10 +39,12 @@ import {
   ArrowRightLeft,
   Receipt,
   Route,
+  PackageX,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/contexts/AppContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { canManageInventory } from "@/lib/inventory-access";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge, roleColor, roleLabel } from "@/components/ui/Badge";
 import type { UserRole } from "@/types";
@@ -54,6 +56,7 @@ interface NavItem {
   roles?: UserRole[];
   beta?: boolean;
   badge?: string;
+  requiresInventory?: boolean;
 }
 
 interface NavGroup {
@@ -96,6 +99,7 @@ const navGroups: NavGroup[] = [
     label: "Inventario",
     items: [
     { label: "Inventario", href: "/inventario", icon: Package },
+    { label: "Pérdidas", href: "/perdidas", icon: PackageX, requiresInventory: true },
     { label: "Taller", href: "/taller", icon: Wrench },
     { label: "Vehículos", href: "/vehiculos", icon: Truck },
     { label: "Uso de Vehículos", href: "/bitacora-vehiculos", icon: Car },
@@ -146,6 +150,8 @@ function Sidebar() {
 
   const canSee = (item: NavItem) => {
     if (item.roles && (!user || !item.roles.includes(user.role))) return false;
+    // Módulos de inventario acotados (bodega/taller) sin depender de modules.
+    if (item.requiresInventory) return canManageInventory(user || {});
     // Los módulos en integración se muestran a todos; la página controla el acceso.
     if (item.beta) return true;
     // Filtro por módulos de acceso (solo si el usuario tiene módulos definidos)

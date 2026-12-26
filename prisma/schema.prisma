@@ -212,6 +212,7 @@ model User {
   loansBorrowed      InventoryLoan[]     @relation("LoanBorrower")
   loansCreated       InventoryLoan[]     @relation("LoanCreator")
   approvalsResponsible ApprovalRequest[] @relation("ApprovalResponsible")
+  inventoryLosses     InventoryLoss[]    @relation("InventoryLossReporter")
   reintegrosDelivered  OrderReintegro[]   @relation("ReintegroDelivered")
   reintegrosReceived   OrderReintegro[]   @relation("ReintegroReceived")
   chargesResponsible   InternalCharge[]   @relation("ChargeResponsible")
@@ -353,6 +354,7 @@ model InventoryItem {
   assignedTo    User?               @relation(fields: [assignedToId], references: [id])
   attachments   FileAttachment[]
   movements     InventoryMovement[]
+  losses        InventoryLoss[]
   workshopItems WorkshopItem[]
   approvals     ApprovalRequest[]
   bitacora      BitacoraEntry[]
@@ -375,6 +377,30 @@ model InventoryMovement {
   inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id])
 
   @@index([createdAt])
+}
+
+// Pérdidas puntuales por evento: descuentan del inventario real y quedan auditadas.
+model InventoryLoss {
+  id              String        @id @default(cuid())
+  inventoryItemId String
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  itemName        String
+  quantity        Int
+  orderId         String?
+  order           Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  eventName       String
+  eventDate       DateTime?
+  reason          String?
+  notes           String?       @db.Text
+  stockBefore     Int
+  stockAfter      Int
+  reportedById    String
+  reportedBy      User          @relation("InventoryLossReporter", fields: [reportedById], references: [id])
+  createdAt       DateTime      @default(now())
+
+  @@index([createdAt])
+  @@index([inventoryItemId])
+  @@index([orderId])
 }
 
 model Warehouse {
@@ -739,6 +765,7 @@ model Order {
   bitacora         BitacoraEntry[]
   reintegros       OrderReintegro[]
   charges          InternalCharge[]
+  losses           InventoryLoss[]
   logisticsPlan    LogisticsPlan?
 
   @@unique([orderNumber])
