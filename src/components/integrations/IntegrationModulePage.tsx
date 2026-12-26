@@ -8,18 +8,22 @@ import {
   INTEGRATION_PATHS,
   type IntegrationModuleKey,
 } from "@/lib/integrations";
+import { canAccessPrograms } from "@/lib/program-access";
+import ProgramAccessDenied from "@/components/integrations/ProgramAccessDenied";
 
 type SsoState = "loading" | "ready" | "expired" | "error";
 
 export default function IntegrationModulePage({ moduleKey }: { moduleKey: IntegrationModuleKey }) {
   const { user, token, logout } = useAuth();
   const router = useRouter();
+  const allowed = !!user && canAccessPrograms(user);
   const module = INTEGRATION_MODULES[moduleKey];
   const targetUrl = INTEGRATION_PATHS[moduleKey];
   const [ssoState, setSsoState] = useState<SsoState>("loading");
   const [ssoMessage, setSsoMessage] = useState("");
 
   useEffect(() => {
+    if (!allowed) return;
     let cancelled = false;
     setSsoState("loading");
     setSsoMessage("");
@@ -73,7 +77,7 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, allowed]);
 
   useEffect(() => {
     function handleIntegrationMessage(event: MessageEvent) {
@@ -98,6 +102,10 @@ export default function IntegrationModulePage({ moduleKey }: { moduleKey: Integr
 
   if (!user) {
     return <div className="p-8 text-center text-gray-500">Cargando módulo…</div>;
+  }
+
+  if (!allowed) {
+    return <ProgramAccessDenied moduleName={module.title} />;
   }
 
   // A pantalla completa real: el programa ocupa toda la ventana, igual que si

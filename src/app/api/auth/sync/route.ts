@@ -2,16 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateToken, hashPassword, authenticateRequest } from "@/lib/auth";
 import { getAdminAuth } from "@/lib/firebase-admin";
-import { cotizadorSsoCookie } from "@/lib/cotizador-server";
+import { applyProgramAccessCookies } from "@/lib/program-access-server";
 
-async function attachSsoCookie(response: NextResponse) {
-  try {
-    const sso = await cotizadorSsoCookie();
-    if (sso) response.cookies.set(sso);
-  } catch {
-    // El SSO también se prepara al entrar al módulo; no bloquea la sesión.
-  }
-  return response;
+// SSO del Cotizador/Luxury solo para Dueño, Admin y Jefe.
+async function attachSsoCookie(response: NextResponse, user: { id: string; role: string }) {
+  return applyProgramAccessCookies(response, user);
 }
 
 export async function POST(request: NextRequest) {
@@ -93,7 +88,7 @@ export async function POST(request: NextRequest) {
           message: "Usuario sincronizado exitosamente",
         },
         { status: 200 }
-      ));
+      ), { id: updatedUser!.id, role: updatedUser!.role });
     }
 
     user = await prisma.user.findUnique({
@@ -138,7 +133,7 @@ export async function POST(request: NextRequest) {
           message: "Usuario vinculado con Firebase exitosamente",
         },
         { status: 200 }
-      ));
+      ), { id: updatedUser!.id, role: updatedUser!.role });
     }
 
     const randomPassword = Math.random().toString(36).slice(-12) + "A1!";
@@ -189,7 +184,7 @@ export async function POST(request: NextRequest) {
         message: "Usuario creado y sincronizado exitosamente",
       },
       { status: 201 }
-    ));
+    ), { id: newUser.id, role: newUser.role });
   } catch (error) {
     console.error("Error en sync:", error);
     return NextResponse.json(

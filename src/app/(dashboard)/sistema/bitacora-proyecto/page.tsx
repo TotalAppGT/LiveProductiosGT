@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ClipboardList, RefreshCw, History } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { canAccessPrograms } from "@/lib/program-access";
+import ProgramAccessDenied from "@/components/integrations/ProgramAccessDenied";
 
 type Milestone = {
   date: string;
@@ -59,15 +61,19 @@ function formatDate(value: string) {
 }
 
 export default function BitacoraProyectoPage() {
-  const { token } = useAuth();
+  const { user, token } = useAuth();
   const router = useRouter();
+  const allowed = !!user && canAccessPrograms(user);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [activities, setActivities] = useState<ActivityRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token || !allowed) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -86,11 +92,15 @@ export default function BitacoraProyectoPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, allowed]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  if (!allowed) {
+    return <ProgramAccessDenied moduleName="Bitácora del proyecto" />;
+  }
 
   return (
     <div className="mx-auto max-w-7xl p-4 md:p-6">

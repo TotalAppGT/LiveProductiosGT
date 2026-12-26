@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { authenticateRequest } from "@/lib/auth";
+import { canAccessPrograms } from "@/lib/program-access";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -10,6 +11,12 @@ export async function GET(request: NextRequest) {
     const auth = authenticateRequest(request);
     if ("error" in auth) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    }
+    if (!canAccessPrograms(auth.payload)) {
+      return NextResponse.json(
+        { success: false, error: "No autorizado. El historial de cotizaciones es solo para Dueño, Admin y Jefe." },
+        { status: 403 }
+      );
     }
 
     const sp = new URL(request.url).searchParams;

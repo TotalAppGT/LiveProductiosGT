@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { canAccessPrograms } from "@/lib/program-access";
+import ProgramAccessDenied from "@/components/integrations/ProgramAccessDenied";
 
 type QuoteRow = {
   id: string;
@@ -96,8 +98,9 @@ const dateTime = (value: string | null) => {
 };
 
 export default function CotizadorHistorialPage() {
-  const { token } = useAuth();
+  const { user, token } = useAuth();
   const router = useRouter();
+  const allowed = !!user && canAccessPrograms(user);
   const [records, setRecords] = useState<QuoteRow[]>([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -118,7 +121,10 @@ export default function CotizadorHistorialPage() {
 
   const load = useCallback(
     async (opts?: { page?: number; filters?: Filters; limit?: number }) => {
-      if (!token) return;
+      if (!token || !allowed) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError("");
       try {
@@ -149,18 +155,18 @@ export default function CotizadorHistorialPage() {
         setLoading(false);
       }
     },
-    [token, filters, limit]
+    [token, filters, limit, allowed]
   );
 
   useEffect(() => {
-    if (token) load({ page: 1, filters: EMPTY_FILTERS, limit: 50 });
+    if (token && allowed) load({ page: 1, filters: EMPTY_FILTERS, limit: 50 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, allowed]);
 
   // Si el respaldo tiene más de 15 minutos (o nunca se hizo), sincroniza solo
   // al abrir el historial. La sincronización es incremental: solo sube lo nuevo.
   useEffect(() => {
-    if (!loadedOnce || autoSyncTried.current) return;
+    if (!allowed || !loadedOnce || autoSyncTried.current) return;
     const stale = !lastSync || Date.now() - new Date(lastSync).getTime() > 15 * 60 * 1000;
     if (stale) {
       autoSyncTried.current = true;
@@ -170,7 +176,7 @@ export default function CotizadorHistorialPage() {
   }, [loadedOnce, lastSync]);
 
   async function syncNow(force = false) {
-    if (!token || syncing) return;
+    if (!token || syncing || !allowed) return;
     setSyncing(true);
     setError("");
     setMessage("Sincronizando con el Cotizador… la primera vez puede tardar unos minutos.");
@@ -228,6 +234,10 @@ export default function CotizadorHistorialPage() {
   const hasActiveFilters = Boolean(filters.search || filters.from || filters.to || filters.dateType !== "quote");
   const startRow = total === 0 ? 0 : (page - 1) * limit + 1;
   const endRow = Math.min(total, page * limit);
+
+  if (!allowed) {
+    return <ProgramAccessDenied moduleName="Historial de cotizaciones" />;
+  }
 
   return (
     <div className="mx-auto max-w-7xl p-4 md:p-6">

@@ -75,13 +75,13 @@ const navGroups: NavGroup[] = [
   },
   {
     label: "Programas",
-    hint: "Cotizador · Equipos · Luxury",
+    hint: "Cotizador · Equipos · Luxury (solo Dueño, Admin y Jefe)",
     items: [
-    { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true, badge: "NUEVO" },
-    { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true, badge: "NUEVO" },
+    { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Bitácora del proyecto", href: "/sistema/bitacora-proyecto", icon: BookOpen, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
-    { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true, badge: "NUEVO" },
-    { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true, badge: "NUEVO" },
+    { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     ],
   },
   {
