@@ -112,6 +112,14 @@ export async function writePurchasesToSheet(
 
   type Line = { name: string; section: string; need: number; inventory: number; short: number; action: string; cuadros: string[] };
   const lines: Line[] = [];
+  const clientLabel = (event: { clientName?: string | null; eventName?: string | null }) => {
+    const client = String(event?.clientName || "").trim();
+    if (client) return client;
+    const fromName = String(event?.eventName || "")
+      .replace(/^cuadro\s+\d{1,2}\/\d{1,2}\/\d{4}\s*[—–-]\s*/i, "")
+      .trim();
+    return fromName || String(event?.eventName || "").trim() || "Cliente";
+  };
 
   if (data.mode === "pair") {
     for (const r of data.rows) {
@@ -121,8 +129,8 @@ export async function writePurchasesToSheet(
       const short = Math.max(0, need - inventory);
       if (short <= 0) continue;
       const cuadros: string[] = [];
-      if (r.sourceQty > 0) cuadros.push(`#${data.source.orderNumber}`);
-      if (r.targetQty > 0) cuadros.push(`#${data.target.orderNumber}`);
+      if (r.sourceQty > 0) cuadros.push(clientLabel(data.source));
+      if (r.targetQty > 0) cuadros.push(clientLabel(data.target));
       const section = r.section || r.category || "OTRO";
       lines.push({
         name: r.name,
@@ -135,6 +143,7 @@ export async function writePurchasesToSheet(
       });
     }
   } else {
+    const eventById = new Map(data.events.map((event) => [event.id, event]));
     for (const i of data.items) {
       const need = i.totalNeed;
       if (need <= 0) continue;
@@ -142,7 +151,15 @@ export async function writePurchasesToSheet(
       const short = Math.max(0, need - inventory);
       if (short <= 0) continue;
       const section = i.section || i.category || "OTRO";
-      const cuadros = Array.from(new Set(i.perEvent.filter((p) => p.need > 0).map((p) => `#${p.orderNumber}`)));
+      const cuadros = Array.from(
+        new Set(
+          i.perEvent
+            .filter((p) => p.need > 0)
+            .map((p) => eventById.get(p.id))
+            .filter(Boolean)
+            .map((event) => clientLabel(event as { clientName?: string | null; eventName?: string | null }))
+        )
+      );
       lines.push({
         name: i.name,
         section,
@@ -157,7 +174,7 @@ export async function writePurchasesToSheet(
 
   lines.sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
   const rows: (string | number)[][] = [
-    ["Equipo", "Sección", "Necesito", "Inventario", "Reparación", "Faltante", "Acción", "Cuadros"],
+    ["Equipo", "Sección", "Necesito", "Inventario", "Reparación", "Faltante", "Acción", "Clientes"],
     ...lines.map((l) => [l.name, l.section, l.need, l.inventory, 0, l.short, l.action, l.cuadros.join(", ")]),
   ];
 

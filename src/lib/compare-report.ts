@@ -1,4 +1,4 @@
-import type { CompareData, CompareMultiData, CompareResult } from "@/lib/order-compare";
+import type { CompareData, CompareLine, CompareMultiData, CompareResult } from "@/lib/order-compare";
 import { INVENTORY_SECTIONS } from "@/lib/inventory";
 
 const displayCategory = (value: { section?: string | null; category?: string | null }) =>
@@ -67,6 +67,73 @@ function buildHierarchy(header: Row, entries: HierarchyEntry[]): { rows: Row[]; 
   return { rows: [header, ...body], sections };
 }
 
+type QtyDescriptionEntry = {
+  qty: number;
+  name: string;
+  service: string;
+  section: string;
+  subsection: string;
+  order: number;
+};
+
+// Reportes de dos columnas (A: Cantidad, B: Descripción) conservando el orden
+// de las líneas del cuadro y agrupando por categoría/subcategoría del pedido.
+function buildQuantityDescriptionHierarchy(entries: QtyDescriptionEntry[]): { rows: Row[]; sections: number[] } {
+  type SubGroup = { order: number; entries: QtyDescriptionEntry[] };
+  type SectionGroup = { order: number; subs: Map<string, SubGroup> };
+  const services = new Map<string, { order: number; sections: Map<string, SectionGroup> }>();
+
+  for (const entry of entries) {
+    const service = (entry.service || "").toUpperCase();
+    const section = (entry.section || "GENERAL").toUpperCase();
+    const subsection = (entry.subsection || "").toUpperCase();
+    let serviceGroup = services.get(service);
+    if (!serviceGroup) {
+      serviceGroup = { order: entry.order, sections: new Map() };
+      services.set(service, serviceGroup);
+    }
+    serviceGroup.order = Math.min(serviceGroup.order, entry.order);
+    let sectionGroup = serviceGroup.sections.get(section);
+    if (!sectionGroup) {
+      sectionGroup = { order: entry.order, subs: new Map() };
+      serviceGroup.sections.set(section, sectionGroup);
+    }
+    sectionGroup.order = Math.min(sectionGroup.order, entry.order);
+    let sub = sectionGroup.subs.get(subsection);
+    if (!sub) {
+      sub = { order: entry.order, entries: [] };
+      sectionGroup.subs.set(subsection, sub);
+    }
+    sub.order = Math.min(sub.order, entry.order);
+    sub.entries.push(entry);
+  }
+
+  const rows: Row[] = [["Cantidad", "Descripción"]];
+  const sections: number[] = [];
+  for (const [service, serviceGroup] of [...services.entries()].sort((a, b) => a[1].order - b[1].order || a[0].localeCompare(b[0]))) {
+    if (service) {
+      sections.push(rows.length);
+      rows.push(["", service]);
+    }
+    for (const [section, sectionGroup] of [...serviceGroup.sections.entries()].sort((a, b) => a[1].order - b[1].order || a[0].localeCompare(b[0]))) {
+      sections.push(rows.length);
+      rows.push(["", section]);
+      for (const [subsection, sub] of [...sectionGroup.subs.entries()].sort((a, b) =>
+        a[0] === "" ? -1 : b[0] === "" ? 1 : a[1].order - b[1].order || a[0].localeCompare(b[0])
+      )) {
+        if (subsection) {
+          sections.push(rows.length);
+          rows.push(["", `  ${subsection}`]);
+        }
+        for (const entry of sub.entries.sort((a, b) => a.order - b.order)) {
+          rows.push([entry.qty, entry.name]);
+        }
+      }
+    }
+  }
+  return { rows, sections };
+}
+
 const locationOf = (event: { eventLocation?: string | null; clientName?: string | null; eventName: string }) =>
   (event.eventLocation || event.clientName || event.eventName || "").trim();
 
@@ -121,12 +188,12 @@ const shortName = (eventName: string) => {
   return t.split(/\s+/)[0] || t || "Evento";
 };
 
-const safeName = (s: string) => {
+const safeName = (s: string, maxLength = 31) => {
   const cleaned = String(s || "")
     .replace(/[\[\]:*?/\\]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 31);
+    .slice(0, maxLength);
   return cleaned || "Hoja";
 };
 
@@ -435,12 +502,12 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
   const targetWindow = windowLabel(t.montageDate, t.eventDate);
 
   const used = new Set<string>();
-  const unique = (name: string) => {
-    let candidate = safeName(name);
+  const unique = (name: string, maxLength = 31) => {
+    let candidate = safeName(name, maxLength);
     let i = 2;
     while (used.has(candidate)) {
       const suffix = ` ${i++}`;
-      candidate = safeName(name).slice(0, 31 - suffix.length) + suffix;
+      candidate = safeName(name, maxLength - suffix.length) + suffix;
     }
     used.add(candidate);
     return candidate;
@@ -481,111 +548,36 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
     }
   }
 
-  const pairByCategory = new Map<string, CompareData["rows"]>();
-  for (const r of data.rows) {
-    const cat = displayCategory(r);
-    if (!pairByCategory.has(cat)) pairByCategory.set(cat, []);
-    pairByCategory.get(cat)!.push(r);
-  }
-  const pairCategories = [...pairByCategory.keys()].sort(sortCategories);
+  const targetClient =
+    (t.clientName || "").trim() ||
+    (t.eventName || "").trim() ||
+    tName ||
+    "Cliente";
+  const sourceLines = data.lines?.source ?? [];
+  const targetLines = data.lines?.target ?? [];
+  const lineEntries = (lines: CompareLine[], pick: (line: CompareLine) => number): QtyDescriptionEntry[] =>
+    lines
+      .filter((line) => pick(line) > 0)
+      .map((line) => ({
+        qty: pick(line),
+        name: line.name,
+        service: line.service,
+        section: line.section || line.category || "GENERAL",
+        subsection: line.subsection || "",
+        order: line.order,
+      }));
 
-  const pairTrasiegoBody: Row[] = [];
-  const pairTrasiegoSections: number[] = [];
-  for (const cat of pairCategories) {
-    const entries = (pairByCategory.get(cat) || []).filter((r) => r.transfer > 0);
-    if (!entries.length) continue;
-    pairTrasiegoSections.push(pairTrasiegoBody.length + 1);
-    pairTrasiegoBody.push([cat]);
-    entries.sort((a, b) => a.order - b.order);
-    for (const r of entries) {
-      pairTrasiegoBody.push([r.name, cat, r.transfer, sourceLabel, targetLabel, ""]);
-    }
-  }
-
-  const pairCamionBody: Row[] = [];
-  const pairCamionSections: number[] = [];
-  for (const cat of pairCategories) {
-    const entries = (pairByCategory.get(cat) || []).filter((r) => r.targetFromStock > 0);
-    if (!entries.length) continue;
-    pairCamionSections.push(pairCamionBody.length + 1);
-    pairCamionBody.push([cat]);
-    entries.sort((a, b) => a.order - b.order);
-    for (const r of entries) {
-      pairCamionBody.push([r.name, cat, r.targetFromStock, "Sí", ""]);
-    }
-  }
-
-  const pairFaltanteBody: Row[] = [];
-  const pairFaltanteSections: number[] = [];
-  for (const cat of pairCategories) {
-    const entries = (pairByCategory.get(cat) || []).filter((r) => r.targetShort > 0);
-    if (!entries.length) continue;
-    pairFaltanteSections.push(pairFaltanteBody.length + 1);
-    pairFaltanteBody.push([cat]);
-    entries.sort((a, b) => a.order - b.order);
-    for (const r of entries) {
-      pairFaltanteBody.push([r.name, cat, r.targetShort, ""]);
-    }
-  }
-
-  const pairRegresaBody: Row[] = [];
-  const pairRegresaSections: number[] = [];
-  for (const cat of pairCategories) {
-    const entries = (pairByCategory.get(cat) || []).filter((r) => r.returnQty > 0);
-    if (!entries.length) continue;
-    pairRegresaSections.push(pairRegresaBody.length + 1);
-    pairRegresaBody.push([cat]);
-    entries.sort((a, b) => a.order - b.order);
-    for (const r of entries) {
-      pairRegresaBody.push([
-        r.name,
-        cat,
-        r.returnQty,
-        r.targetQty === 0 ? `No lo pide ${tName}` : `Solo se usa una parte en ${tName}`,
-        "",
-      ]);
-    }
-  }
-
-  const pairTrasiegoH = buildHierarchy(
-    [`CUADRO DE EQUIPO TRASIEGO DE EVENTO ${sourceLocation} A ${targetLocation}`, "Subcategoría", "Cantidad", "Desde", "Hacia", "Comentario"],
-    data.rows.filter((r) => r.transfer > 0).map((r) => ({
-      row: [r.name, r.targetSubsection || r.targetSection || r.targetService || "GENERAL", r.transfer, sourceLabel, targetLabel, ""],
-      service: r.targetService,
-      section: r.targetSection,
-      subsection: r.targetSubsection,
-      order: r.targetOrder,
-    }))
+  const pairTrasiegoH = buildQuantityDescriptionHierarchy(
+    lineEntries(targetLines, (line) => line.transfer)
   );
-  const pairCamionH = buildHierarchy(
-    [`CUADRO DE EQUIPO DE BODEGA A EVENTO ${targetLocation}`, "Subcategoría", "Cantidad", "¿Sale de bodega?", "Comentario"],
-    data.rows.filter((r) => r.targetFromStock > 0).map((r) => ({
-      row: [r.name, r.targetSubsection || r.targetSection || r.targetService || "GENERAL", r.targetFromStock, "Sí", ""],
-      service: r.targetService,
-      section: r.targetSection,
-      subsection: r.targetSubsection,
-      order: r.targetOrder,
-    }))
+  const pairCamionH = buildQuantityDescriptionHierarchy(
+    lineEntries(targetLines, (line) => line.fromStock)
   );
-  const pairFaltanteH = buildHierarchy(
-    [`CUADRO DE EQUIPO FALTANTE PARA EVENTO ${targetLocation}`, "Subcategoría", "Cantidad", "Comentario"],
-    data.rows.filter((r) => r.targetShort > 0).map((r) => ({
-      row: [r.name, r.targetSubsection || r.targetSection || r.targetService || "GENERAL", r.targetShort, ""],
-      service: r.targetService,
-      section: r.targetSection,
-      subsection: r.targetSubsection,
-      order: r.targetOrder,
-    }))
+  const pairFaltanteH = buildQuantityDescriptionHierarchy(
+    lineEntries(targetLines, (line) => line.short)
   );
-  const pairRegresaH = buildHierarchy(
-    [`CUADRO DE EQUIPO QUE REGRESA A BODEGA — EVENTO ${sourceLocation}`, "Subcategoría", "Cantidad", "Motivo", "Comentario"],
-    data.rows.filter((r) => r.returnQty > 0).map((r) => ({
-      row: [r.name, r.sourceSubsection || r.sourceSection || r.sourceService || "GENERAL", r.returnQty, r.targetQty === 0 ? `No lo pide ${tName}` : `Solo se usa una parte en ${tName}`, ""],
-      service: r.sourceService,
-      section: r.sourceSection,
-      subsection: r.sourceSubsection,
-      order: r.sourceOrder,
-    }))
+  const pairRegresaH = buildQuantityDescriptionHierarchy(
+    lineEntries(sourceLines, (line) => line.returnQty)
   );
 
   const resumen: Row[] = [
@@ -626,23 +618,23 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       key: "trasiego",
       name: unique("Trasiego"),
       rows: pairTrasiegoH.rows,
-      widths: [46, 16, 12, 20, 16, 32],
+      widths: [12, 70],
       headerRows: [0],
       sectionRows: pairTrasiegoH.sections,
     },
     {
       key: "camion",
-      name: unique(`Camion ${tName}`),
+      name: unique(`Sale de bodega - ${targetClient}`, 60),
       rows: pairCamionH.rows,
-      widths: [46, 16, 12, 14, 32],
+      widths: [12, 70],
       headerRows: [0],
       sectionRows: pairCamionH.sections,
     },
     {
       key: "faltante",
-      name: unique(`${tName} No cubierto`),
+      name: unique(`${targetClient} No cubierto`, 60),
       rows: pairFaltanteH.rows,
-      widths: [46, 16, 12, 32],
+      widths: [12, 70],
       headerRows: [0],
       sectionRows: pairFaltanteH.sections,
     },
@@ -650,7 +642,7 @@ export function buildComparisonTabs(data: CompareData): CompareTab[] {
       key: "regresa",
       name: unique("Regresa a Bodega"),
       rows: pairRegresaH.rows,
-      widths: [46, 16, 12, 28, 32],
+      widths: [12, 70],
       headerRows: [0],
       sectionRows: pairRegresaH.sections,
     },

@@ -68,12 +68,30 @@ export type CompareOptions = {
   targetMode?: "auto" | "largest";
 };
 
+export type CompareLine = {
+  side: "source" | "target";
+  name: string;
+  category: string;
+  service: string;
+  section: string;
+  subsection: string;
+  order: number;
+  qty: number;
+  transfer: number;
+  fromStock: number;
+  short: number;
+  returnQty: number;
+  stockSource: number;
+  sourceShort: number;
+};
+
 export type CompareData = {
   mode: "pair";
   source: CompareEvent;
   target: CompareEvent;
   directionWarning?: string;
   rows: CompareRow[];
+  lines: { source: CompareLine[]; target: CompareLine[] };
   totals: {
     source: number;
     target: number;
@@ -194,7 +212,7 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
 
   const orders = await prisma.order.findMany({
     where: { id: { in: unique } },
-    include: { items: true },
+    include: { items: { orderBy: { id: "asc" } } },
   });
   if (orders.length < 1) throw new Error("No se encontraron los cuadros");
 
@@ -390,6 +408,111 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
     pctReturnSource: pct(sum("returnQty"), sum("sourceQty")),
   };
 
+  // Las líneas del reporte se calculan por fila real del cuadro (no por ítem
+  // agrupado): así respetamos orden, categorías y subcategorías aunque el mismo
+  // ítem de inventario aparezca en varias secciones. Los totales físicos se
+  // calculan por ítem de inventario y luego se distribuyen en sus líneas.
+  type RawLine = {
+    key: string;
+    name: string;
+    category: string;
+    service: string;
+    section: string;
+    subsection: string;
+    order: number;
+    qty: number;
+  };
+  const lineKey = (it: LoadedOrder["items"][number]) =>
+    it.inventoryItemId || "n:" + norm(fixWords(it.name));
+  const toRawLines = (items: LoadedOrder["items"]): RawLine[] =>
+    items.map((it, index) => ({
+      key: lineKey(it),
+      name: fixWords(it.name),
+      category: it.category || "OTRO",
+      service: it.service || "",
+      section: it.section || "",
+      subsection: it.subsection || "",
+      order: index,
+      qty: Number(it.quantity) || 0,
+    }));
+  const sourceRaw = toRawLines(source.items);
+  const targetRaw = toRawLines(target.items);
+  const lineKeys = new Set([...sourceRaw.map((line) => line.key), ...targetRaw.map((line) => line.key)]);
+  const sourceLines: CompareLine[] = [];
+  const targetLines: CompareLine[] = [];
+
+  for (const key of lineKeys) {
+    const src = sourceRaw.filter((line) => line.key === key);
+    const tgt = targetRaw.filter((line) => line.key === key);
+    if (!src.length && !tgt.length) continue;
+    const name = src[0]?.name || tgt[0]?.name || "";
+    const inv = (key.startsWith("n:") ? null : byId.get(key)) || byName.get(norm(name)) || null;
+    const bodega = inv ? Number(inv.quantity) || 0 : 0;
+    const sourceTotal = src.reduce((s, line) => s + line.qty, 0);
+    const targetTotal = tgt.reduce((s, line) => s + line.qty, 0);
+    const stockSourceTotal = Math.min(bodega, sourceTotal);
+    const stockAfterSource = Math.max(0, bodega - sourceTotal);
+    const transferTotal = Math.min(sourceTotal, targetTotal);
+    const targetRemaining = Math.max(0, targetTotal - transferTotal);
+    const targetFromStockTotal = Math.min(targetRemaining, stockAfterSource);
+
+    let targetTransferPool = transferTotal;
+    let targetStockPool = targetFromStockTotal;
+    for (const line of tgt) {
+      const transferQty = Math.min(line.qty, targetTransferPool);
+      targetTransferPool -= transferQty;
+      const remaining = line.qty - transferQty;
+      const fromStock = Math.min(remaining, targetStockPool);
+      targetStockPool -= fromStock;
+      const short = Math.max(0, remaining - fromStock);
+      targetLines.push({
+        side: "target",
+        name: line.name,
+        category: line.category,
+        service: line.service,
+        section: line.section,
+        subsection: line.subsection,
+        order: line.order,
+        qty: line.qty,
+        transfer: transferQty,
+        fromStock,
+        short,
+        returnQty: 0,
+        stockSource: 0,
+        sourceShort: 0,
+      });
+    }
+
+    let sourceTransferPool = transferTotal;
+    let sourceStockPool = stockSourceTotal;
+    for (const line of src) {
+      const transferQty = Math.min(line.qty, sourceTransferPool);
+      sourceTransferPool -= transferQty;
+      const returnQty = Math.max(0, line.qty - transferQty);
+      const stockSource = Math.min(line.qty, sourceStockPool);
+      sourceStockPool -= stockSource;
+      const sourceShort = Math.max(0, line.qty - stockSource);
+      sourceLines.push({
+        side: "source",
+        name: line.name,
+        category: line.category,
+        service: line.service,
+        section: line.section,
+        subsection: line.subsection,
+        order: line.order,
+        qty: line.qty,
+        transfer: transferQty,
+        fromStock: 0,
+        short: 0,
+        returnQty,
+        stockSource,
+        sourceShort,
+      });
+    }
+  }
+  sourceLines.sort((a, b) => a.order - b.order);
+  targetLines.sort((a, b) => a.order - b.order);
+
   return {
     mode: "pair",
     directionWarning,
@@ -412,6 +535,7 @@ export async function compareOrders(ids: string[], options?: CompareOptions): Pr
       montageDate: montageOf(target.eventDate),
     },
     rows,
+    lines: { source: sourceLines, target: targetLines },
     totals,
   };
 }

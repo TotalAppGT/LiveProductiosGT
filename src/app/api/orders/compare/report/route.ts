@@ -38,7 +38,9 @@ export async function POST(request: NextRequest) {
       }
       for (const sectionRow of tab.sectionRows) {
         const rowNumber = sectionRow + 1;
-        if (lastCol > 1) ws.mergeCells(rowNumber, 1, rowNumber, lastCol);
+        // En los reportes de 2 columnas (Cantidad | Descripción) la categoría
+        // vive en la columna B; no se debe fusionar A:B porque ocultaría el texto.
+        if (lastCol > 2) ws.mergeCells(rowNumber, 1, rowNumber, lastCol);
         const row = ws.getRow(rowNumber);
         row.height = 20;
         for (let c = 1; c <= lastCol; c++) {
