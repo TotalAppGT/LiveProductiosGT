@@ -1,162 +1,166 @@
 import PDFDocument from "pdfkit";
-import fs from "fs";
-import path from "path";
+import {
+  FLEET,
+  fleetFooters,
+  fleetHeader,
+  fleetKeyValue,
+  fleetNote,
+  fleetPhotos,
+  fleetSection,
+  fleetSignatures,
+  fmtGtDateTime,
+} from "@/lib/pdf-fleet-layout";
 import { INSPECTION_PHOTO_LABELS } from "@/lib/inspection-360";
 
-function dataUrlToBuffer(dataUrl: string): Buffer | null {
-  try {
-    if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:")) return null;
-    return Buffer.from(dataUrl.split(",")[1] || "", "base64");
-  } catch { return null; }
-}
-
-function fmtDateTime(value: any) {
-  if (!value) return "-";
-  return new Date(value).toLocaleString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
 const STATUS_LABEL: Record<string, string> = { OK: "Bien", OBSERVACION: "Observación", CRITICO: "Crítico" };
-const STATUS_COLOR: Record<string, string> = { OK: "#15803d", OBSERVACION: "#b45309", CRITICO: "#b91c1c" };
-const SEM_COLOR: Record<string, string> = { VERDE: "#15803d", AMARILLO: "#b45309", ROJO: "#b91c1c" };
+const STATUS_COLOR: Record<string, string> = { OK: FLEET.green, OBSERVACION: FLEET.amber, CRITICO: FLEET.red };
+const STATUS_BG: Record<string, string> = { OK: FLEET.greenSoft, OBSERVACION: FLEET.amberSoft, CRITICO: FLEET.redSoft };
+const SEM_COLOR: Record<string, string> = { VERDE: FLEET.green, AMARILLO: "#d97706", ROJO: FLEET.red };
+const SEM_SOFT: Record<string, string> = { VERDE: FLEET.greenSoft, AMARILLO: FLEET.amberSoft, ROJO: FLEET.redSoft };
+const SEM_DOT: Record<string, string> = { VERDE: "●", AMARILLO: "●", ROJO: "●" };
 
 export async function generateInspection360Pdf(insp: any): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "LETTER", margin: 42, autoFirstPage: true, bufferPages: true });
+  const doc = new PDFDocument({ size: "LETTER", margin: 40, autoFirstPage: true, bufferPages: true });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => { doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject); });
 
   const left = doc.page.margins.left;
-  const right = doc.page.width - doc.page.margins.right;
-  const contentW = right - left;
-  const bottomLimit = () => doc.page.height - doc.page.margins.bottom;
-  const ensure = (h: number) => { if (doc.y + h > bottomLimit()) doc.addPage(); };
+  const totalW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const bottom = () => doc.page.height - doc.page.margins.bottom;
+  const ensure = (h: number) => { if (doc.y + h > bottom()) doc.addPage(); };
+  const sem = String(insp.semaforo || "ROJO").toUpperCase();
+  const semColor = SEM_COLOR[sem] || FLEET.red;
 
-  // Encabezado
-  let logo: Buffer | null = null;
-  try { const p = path.join(process.cwd(), "public", "logo.png"); if (fs.existsSync(p)) logo = fs.readFileSync(p); } catch {}
-  const top = doc.page.margins.top;
-  if (logo) { try { doc.image(logo, left, top, { width: 46, height: 46 }); } catch {} }
-  const tx = left + 56;
-  doc.font("Helvetica-Bold").fontSize(15).fillColor("#1e40af").text("LIVE PRODUCTIONS GT", tx, top);
-  doc.font("Helvetica").fontSize(9).fillColor("#444444").text("Inspección 360 · Estado General del Vehículo", tx, top + 18);
-  doc.font("Helvetica").fontSize(9).fillColor("#555555").text(`Vehículo: ${insp.plate} - ${insp.vehicleName} · Código: ${insp.code}`, tx, top + 30);
-  doc.moveTo(left, top + 54).lineTo(right, top + 54).lineWidth(1).stroke("#1e40af");
-  doc.y = top + 62;
+  fleetHeader(doc, {
+    title: "Inspección 360 · Estado General del Vehículo",
+    subtitle: "Checklist de 24 puntos · Evidencia fotográfica",
+    code: insp.code || "SIN CÓDIGO",
+    rightTitle: "Código de inspección",
+    badgeText: `● SEMÁFORO ${sem}`,
+    badgeColor: semColor,
+  });
 
-  const semColor = SEM_COLOR[insp.semaforo] || "#b91c1c";
-  const info: [string, string][] = [
-    ["Fecha de inspección", fmtDateTime(insp.createdAt)],
-    ["Responsable / piloto", insp.responsibleName || "-"],
-    ["Inspector (sistema)", insp.inspector?.name || "-"],
-    ["Kilometraje", `${insp.km} km`],
-    ["Combustible", insp.fuel || "-"],
-    ["Puntaje", `${insp.score}%`],
-    ["Semáforo", insp.semaforo],
-    ["Críticos", insp.criticos || "Ninguno"],
+  // KPIs
+  const kpis = [
+    { label: "PUNTAJE", value: `${insp.score ?? 0}%`, color: semColor, bg: SEM_SOFT[sem] || FLEET.graySoft },
+    { label: "SEMÁFORO", value: sem, color: semColor, bg: SEM_SOFT[sem] || FLEET.graySoft },
+    { label: "CRÍTICOS", value: insp.criticos ? "Con críticos" : "Ninguno", color: insp.criticos ? FLEET.red : FLEET.green, bg: insp.criticos ? FLEET.redSoft : FLEET.greenSoft },
+    { label: "OBSERVACIONES", value: `${Array.isArray(insp.detail) ? insp.detail.filter((d: any) => d.status === "OBSERVACION").length : 0}`, color: FLEET.amber, bg: FLEET.amberSoft },
   ];
-  if (insp.observaciones) info.push(["Observaciones", insp.observaciones]);
+  const gap = 10;
+  const kw = (totalW - gap * 3) / 4;
+  const ky = doc.y;
+  kpis.forEach((k, i) => {
+    const x = left + i * (kw + gap);
+    doc.roundedRect(x, ky, kw, 46, 6).fill(k.bg).lineWidth(0.6).strokeColor(FLEET.border).stroke();
+    doc.roundedRect(x, ky, kw, 4, 2).fill(k.color);
+    doc.font("Helvetica-Bold").fontSize(6.8).fillColor(FLEET.muted).text(k.label, x + 9, ky + 11, { width: kw - 18, lineBreak: false });
+    doc.font("Helvetica-Bold").fontSize(13.5).fillColor(k.color).text(k.value, x + 9, ky + 22, { width: kw - 18, lineBreak: false });
+  });
+  doc.y = ky + 46 + 12;
+
+  // 1. Datos generales
+  fleetSection(doc, 1, "Datos generales");
+  const info: [string, string][] = [
+    ["Vehículo / Placa", `${insp.vehicleName || "—"} · ${insp.plate || "—"}`],
+    ["Responsable / piloto", insp.responsibleName || "—"],
+    ["Inspector", insp.inspector?.name || "—"],
+    ["Fecha de inspección", fmtGtDateTime(insp.createdAt)],
+    ["Kilometraje", `${insp.km ?? "—"} km`],
+    ["Combustible", insp.fuel || "—"],
+  ];
   if (insp.lat != null || insp.lng != null) info.push(["GPS", `${insp.lat ?? ""}, ${insp.lng ?? ""}`]);
-  const labelW = 150;
-  for (const [label, value] of info) {
-    doc.font("Helvetica").fontSize(9);
-    const h = Math.max(13, doc.heightOfString(String(value), { width: contentW - labelW - 6 }) + 3);
-    ensure(h);
-    const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(9).fillColor("#333333").text(label, left, y, { width: labelW, lineBreak: false });
-    if (label === "Semáforo") {
-      doc.roundedRect(left + labelW, y - 1, 72, 13, 3).fill(semColor);
-      doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#ffffff").text(String(value), left + labelW, y + 1, { width: 72, align: "center", lineBreak: false });
-    } else {
-      doc.font("Helvetica").fontSize(9).fillColor("#222222").text(String(value), left + labelW, y, { width: contentW - labelW });
-    }
-    doc.y = y + h;
-    doc.moveTo(left, y + h - 1).lineTo(right, y + h - 1).lineWidth(0.4).strokeColor("#e5e7eb").stroke();
+  info.push(["Puntos críticos", insp.criticos || "Ninguno"]);
+  fleetKeyValue(doc, info, { columns: 2, labelW: 108 });
+  if (insp.observaciones) {
+    fleetNote(doc, insp.observaciones, { title: "Observaciones generales", bg: sem === "ROJO" ? FLEET.redSoft : sem === "AMARILLO" ? FLEET.amberSoft : FLEET.greenSoft, border: semColor, color: FLEET.slate });
   }
-  doc.moveDown(0.5);
 
-  // Checklist
-  ensure(30);
-  doc.font("Helvetica-Bold").fontSize(11.5).fillColor("#1e40af").text("Checklist de inspección", left, doc.y);
-  doc.moveTo(left, doc.y + 1).lineTo(right, doc.y + 1).lineWidth(1).stroke("#93c5fd").stroke();
-  doc.moveDown(0.5);
-
+  // 2. Checklist
+  fleetSection(doc, 2, "Checklist de inspección (24 puntos)");
   const detail: any[] = Array.isArray(insp.detail) ? insp.detail : [];
+  const colStatus = 78;
+  const colNote = 190;
+  const colPoint = totalW - colStatus - colNote;
+  const pad = 7;
+
+  const drawTableHead = () => {
+    ensure(30);
+    const y = doc.y;
+    doc.roundedRect(left, y, totalW, 18, 3).fill(FLEET.primary);
+    doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#ffffff");
+    doc.text("ESTADO", left + 6, y + 5.5, { width: colStatus - 10, lineBreak: false });
+    doc.text("PUNTO DE INSPECCIÓN", left + colStatus + 6, y + 5.5, { width: colPoint - 10, lineBreak: false });
+    doc.text("OBSERVACIÓN / NOTA", left + colStatus + colPoint + 6, y + 5.5, { width: colNote - 10, lineBreak: false });
+    doc.y = y + 18;
+  };
+  drawTableHead();
+
   let currentGroup = "";
+  let alt = false;
   for (const item of detail) {
-    ensure(20);
     const group = String(item.group || "");
     if (group && group !== currentGroup) {
       currentGroup = group;
-      ensure(20);
-      doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#334155").text(group.toUpperCase(), left, doc.y, { width: contentW });
-      doc.moveDown(0.15);
+      ensure(36);
+      const y = doc.y;
+      doc.rect(left, y, totalW, 16).fill("#e8f0fe");
+      doc.rect(left, y, 3, 16).fill(FLEET.blue);
+      doc.font("Helvetica-Bold").fontSize(8).fillColor(FLEET.primary).text(group.toUpperCase(), left + 9, y + 4.5, { width: totalW - 18, lineBreak: false });
+      doc.y = y + 16;
+      alt = false;
     }
     const status = String(item.status || "OK");
-    const color = STATUS_COLOR[status] || "#374151";
-    const label = `• ${item.label}${item.critical ? " (crítico)" : ""}`;
-    const note = item.note ? ` — ${item.note}` : "";
-    doc.font("Helvetica").fontSize(8.5);
-    const h = Math.max(13, doc.heightOfString(label + note, { width: contentW - 92 }) + 2);
-    ensure(h);
+    const note = item.note ? String(item.note) : "—";
+    const label = `${item.label}${item.critical ? "  (crítico)" : ""}`;
+    doc.font("Helvetica").fontSize(8.3);
+    const hPoint = doc.heightOfString(label, { width: colPoint - pad * 2 });
+    doc.font("Helvetica").fontSize(7.8);
+    const hNote = doc.heightOfString(note, { width: colNote - pad * 2 });
+    const rowH = Math.max(19, Math.max(hPoint, hNote) + 9);
+    if (doc.y + rowH > bottom()) { doc.addPage(); drawTableHead(); alt = false; }
     const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(8).fillColor(color).text(STATUS_LABEL[status] || status, left, y, { width: 74, lineBreak: false });
-    doc.font("Helvetica").fontSize(8.5).fillColor("#1f2937").text(label, left + 78, y, { width: contentW - 78 });
-    if (note) {
-      doc.font("Helvetica").fontSize(8).fillColor("#6b7280").text(note, left + 86, doc.y, { width: contentW - 86 });
-    }
-    doc.y = Math.max(doc.y, y + h);
-    doc.moveDown(0.1);
+    if (alt) doc.rect(left, y, totalW, rowH).fill("#f8fafc");
+    doc.moveTo(left, y + rowH).lineTo(left + totalW, y + rowH).lineWidth(0.4).strokeColor(FLEET.border).stroke();
+    // Estado pill
+    const bc = STATUS_BG[status] || FLEET.graySoft;
+    const tc = STATUS_COLOR[status] || FLEET.slate;
+    doc.roundedRect(left + 5, y + (rowH - 14) / 2, colStatus - 10, 14, 7).fill(bc);
+    doc.font("Helvetica-Bold").fontSize(7).fillColor(tc).text(STATUS_LABEL[status] || status, left + 5, y + (rowH - 14) / 2 + 3.5, { width: colStatus - 10, align: "center", lineBreak: false });
+    // Punto
+    doc.font("Helvetica-Bold").fontSize(8.2).fillColor(FLEET.dark).text(label, left + colStatus + pad, y + 5, { width: colPoint - pad * 2 });
+    // Nota
+    doc.font("Helvetica").fontSize(7.8).fillColor(status === "OK" ? "#94a3b8" : FLEET.slate).text(note, left + colStatus + colPoint + pad, y + 5.5, { width: colNote - pad * 2 });
+    doc.y = y + rowH;
+    alt = !alt;
   }
+  // Bordes verticales de la tabla
+  doc.moveTo(left, doc.y - 0.1).lineTo(left + totalW, doc.y - 0.1).lineWidth(0.5).strokeColor(FLEET.border).stroke();
+  doc.moveDown(0.8);
 
-  // Fotos
+  // 3. Fotos
   const photos: string[] = Array.isArray(insp.photos) ? insp.photos : [];
-  if (photos.length) {
-    ensure(40);
-    doc.moveDown(0.4);
-    doc.font("Helvetica-Bold").fontSize(11.5).fillColor("#1e40af").text("Fotos de la inspección", left, doc.y);
-    doc.moveTo(left, doc.y + 1).lineTo(right, doc.y + 1).lineWidth(1).stroke("#93c5fd").stroke();
+  fleetSection(doc, 3, "Fotos de la inspección (6)");
+  fleetPhotos(doc, photos, INSPECTION_PHOTO_LABELS, { perRow: 3, boxH: 108 });
+  if (photos.length === 0) {
+    doc.font("Helvetica-Oblique").fontSize(8.5).fillColor(FLEET.muted).text("Sin fotos registradas.");
     doc.moveDown(0.5);
-    const perRow = 3, gap = 10, labelH = 12;
-    const cellW = (contentW - gap * (perRow - 1)) / perRow;
-    const imgSize = Math.min(cellW, 112);
-    const cellH = imgSize + labelH + 6;
-    let col = 0, rowY = doc.y;
-    for (let i = 0; i < photos.length; i++) {
-      if (col === 0 && rowY + cellH > bottomLimit()) { doc.addPage(); rowY = doc.page.margins.top; }
-      const x = left + col * (cellW + gap);
-      doc.font("Helvetica").fontSize(7).fillColor("#555555").text(INSPECTION_PHOTO_LABELS[i] || `Foto ${i + 1}`, x, rowY, { width: cellW, align: "center", lineBreak: false });
-      const buf = dataUrlToBuffer(photos[i]);
-      const ix = x + (cellW - imgSize) / 2, iy = rowY + labelH;
-      if (buf) { try { doc.image(buf, ix, iy, { fit: [imgSize, imgSize], align: "center", valign: "center" }); } catch { doc.rect(ix, iy, imgSize, imgSize).stroke("#cccccc"); } }
-      else doc.rect(ix, iy, imgSize, imgSize).stroke("#cccccc");
-      col++;
-      if (col >= perRow) { col = 0; rowY += cellH; }
-    }
-    if (col !== 0) rowY += cellH;
-    doc.y = rowY + 6;
   }
 
-  // Firma
-  if (insp.signature && dataUrlToBuffer(insp.signature)) {
-    ensure(90);
-    const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(8).fillColor("#555555").text("Firma del responsable de la inspección", left, y);
-    doc.rect(left, y + 11, 230, 60).lineWidth(0.6).stroke("#cbd5e1");
-    try { doc.image(dataUrlToBuffer(insp.signature)!, left + 4, y + 14, { fit: [222, 54], align: "center", valign: "center" }); } catch {}
-    doc.y = y + 80;
-  }
+  // 4. Firma
+  fleetSection(doc, 4, "Firma del responsable");
+  fleetSignatures(doc, [
+    {
+      title: "Firma del responsable de la inspección",
+      name: insp.responsibleName || insp.inspector?.name || "",
+      date: fmtGtDateTime(insp.createdAt),
+      dataUrl: insp.signature || null,
+      pending: insp.signature ? undefined : "Sin firma registrada",
+    },
+  ]);
 
-  // Pie
-  const range = doc.bufferedPageRange();
-  for (let i = range.start; i < range.start + range.count; i++) {
-    doc.switchToPage(i);
-    const bm = doc.page.margins.bottom; doc.page.margins.bottom = 0;
-    const y = doc.page.height - 24;
-    doc.font("Helvetica").fontSize(7).fillColor("#9ca3af");
-    doc.text("Inspección 360 · Generado automáticamente por Live Productions GT", left, y, { width: 340, lineBreak: false });
-    doc.text(`Página ${i - range.start + 1} de ${range.count}`, right - 120, y, { width: 120, align: "right", lineBreak: false });
-    doc.page.margins.bottom = bm;
-  }
+  fleetFooters(doc, `Live Productions GT · Control de Flota · Inspección 360${insp.code ? ` · ${insp.code}` : ""}`, "Inspección 360");
   doc.end();
   return done;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Truck, Plus, FileText, Fuel, Check, Car, MapPin, Share2, History, Loader2 } from "lucide-react";
+import { Truck, Plus, FileText, Check, Car, MapPin, Share2, History, Loader2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card } from "@/components/ui/Card";
@@ -14,7 +14,6 @@ import { sharePdfNative } from "@/lib/share-pdf";
 
 const START_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
 const END_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
-const FUEL_LABELS = ["Tablero antes", "Bomba/Gasolinera", "Factura", "Tablero después"];
 const FUEL_LEVELS = ["Lleno", "3/4", "1/2", "1/4", "Reserva"];
 const FLUID_LEVELS = ["Lleno", "Medio", "Bajo"];
 const TIRE_STATES = ["Buen Estado", "Desgaste medio", "Cambiar"];
@@ -174,16 +173,18 @@ export default function BitacoraVehiculosPage() {
         </select>
       </div>
 
-      <div className="grid gap-3">
-        {filteredLogs.map((log) => (
+      {(() => {
+        const pendingLogs = filteredLogs.filter((l) => l.status === "EN_USO");
+        const doneLogs = filteredLogs.filter((l) => l.status !== "EN_USO");
+        const card = (log: any) => (
           <Card key={log.id} className="p-4 cursor-pointer hover:border-blue-400 transition-colors" onClick={() => openDetail(log)}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-blue-600">{log.plate}</span>
                   <span className="text-xs text-gray-500">{log.vehicleType}</span>
-                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${log.status === "EN_USO" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
-                    {log.status === "EN_USO" ? "En uso" : "Finalizado"}
+                  <span className={`px-2 py-0.5 rounded text-xs font-semibold ${log.status === "EN_USO" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
+                    {log.status === "EN_USO" ? "🟡 Pendiente de regreso" : "🟢 Finalizado"}
                   </span>
                   {log.tripCode && <span className="text-[11px] text-gray-400">{log.tripCode}</span>}
                 </div>
@@ -192,18 +193,36 @@ export default function BitacoraVehiculosPage() {
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
                   Salida: {fmt(log.startAt)} · {log.startKm} km
-                  {log.status === "FINALIZADO" && log.endKm != null ? ` · Regreso: ${fmt(log.endAt)} · ${log.endKm} km (${Math.max(0, Number(log.endKm) - Number(log.startKm))} km)` : ""}
+                  {log.status === "FINALIZADO" && log.endKm != null ? ` · Regreso: ${fmt(log.endAt)} · ${log.endKm} km (${Math.max(0, Number(log.endKm) - Number(log.startKm))} km)` : " · Esperando cierre al volver"}
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
-                  {((log.startPhotoCount || 0) + (log.endPhotoCount || 0) + (log.fuelPhotoCount || 0))} fotos · {log.fuelEntries?.length || 0} carga(s) de combustible
+                  {((log.startPhotoCount || 0) + (log.endPhotoCount || 0))} fotos
                 </p>
               </div>
               <Car className="w-5 h-5 text-gray-400 shrink-0" />
             </div>
           </Card>
-        ))}
-        {filteredLogs.length === 0 && <p className="text-center text-gray-400 py-8">No hay bitácoras. Inicia una con “Iniciar uso (salida)”.</p>}
-      </div>
+        );
+        if (filteredLogs.length === 0) return <p className="text-center text-gray-400 py-8">No hay bitácoras. Inicia una con “Iniciar uso (salida)”.</p>;
+        return (
+          <div className="space-y-6">
+            <div>
+              <h2 className="font-semibold text-gray-800 dark:text-gray-100 mb-2">🟡 Salidas pendientes de regreso ({pendingLogs.length})</h2>
+              <div className="grid gap-3">
+                {pendingLogs.map(card)}
+                {pendingLogs.length === 0 && <p className="text-sm text-gray-400 py-3">No hay vehículos pendientes de regreso.</p>}
+              </div>
+            </div>
+            <div>
+              <h2 className="font-semibold text-gray-800 dark:text-gray-100 mb-2">🟢 Historial · bitácoras cerradas ({doneLogs.length})</h2>
+              <div className="grid gap-3">
+                {doneLogs.map(card)}
+                {doneLogs.length === 0 && <p className="text-sm text-gray-400 py-3">Aún no hay bitácoras cerradas.</p>}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal salida */}
       <Modal isOpen={showStart} onClose={() => setShowStart(false)} title="Iniciar uso · Salida del vehículo" size="xl">
@@ -280,14 +299,8 @@ export default function BitacoraVehiculosPage() {
 function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { log: any; token: string; onClose: () => void; onUpdated: () => Promise<void>; onReload: () => void }) {
   const current = log;
   const isActive = current.status === "EN_USO";
-  const [mode, setMode] = useState<"view" | "finish" | "fuel">("view");
+  const [mode, setMode] = useState<"view" | "finish">("view");
   const [saving, setSaving] = useState(false);
-
-  // Combustible
-  const [fuelPhotos, setFuelPhotos] = useState<(string | null)[]>(Array(4).fill(null));
-  const [fuelKmBefore, setFuelKmBefore] = useState("");
-  const [fuelKmAfter, setFuelKmAfter] = useState("");
-  const [fuelAmount, setFuelAmount] = useState("");
 
   // Retorno
   const [endKm, setEndKm] = useState("");
@@ -300,23 +313,6 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
   const [endComment, setEndComment] = useState("");
   const [endLat, setEndLat] = useState<number | null>(null);
   const [endLng, setEndLng] = useState<number | null>(null);
-
-  async function addFuel() {
-    if (fuelPhotos.some((p) => !p)) return toast.error("Toma las 4 fotos de combustible");
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/vehicle-logs/${current.id}/fuel`, {
-        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ photos: fuelPhotos, kmBefore: fuelKmBefore || undefined, kmAfter: fuelKmAfter || undefined, amount: fuelAmount || undefined }),
-      });
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        toast.success(json.message || "Combustible registrado");
-        setMode("view"); setFuelPhotos(Array(4).fill(null)); setFuelKmBefore(""); setFuelKmAfter(""); setFuelAmount("");
-        await onUpdated(); onReload();
-      } else toast.error(json?.error || "Error");
-    } catch { toast.error("Error de conexión"); } finally { setSaving(false); }
-  }
 
   async function finishLog() {
     if (!endKm || Number(endKm) < Number(current.startKm)) return toast.error(`Ingresa el kilometraje final (mínimo ${current.startKm} km)`);
@@ -360,10 +356,7 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
             <Share2 className="w-4 h-4" /> Compartir PDF
           </button>
           {isActive && mode === "view" && (
-            <>
-              <button type="button" onClick={() => setMode("fuel")} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 px-3 py-2 text-xs font-semibold text-amber-900"><Fuel className="w-4 h-4" /> Registrar combustible</button>
-              <button type="button" onClick={() => { setMode("finish"); setEndKm(String(current.startKm)); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><Check className="w-4 h-4" /> Finalizar uso (retorno)</button>
-            </>
+            <button type="button" onClick={() => { setMode("finish"); setEndKm(String(current.startKm)); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><Check className="w-4 h-4" /> Cerrar bitácora (regreso)</button>
           )}
           {mode !== "view" && (
             <button type="button" onClick={() => setMode("view")} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300"><History className="w-4 h-4" /> Volver al detalle</button>
@@ -406,22 +399,7 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Observaciones de retorno (opcional)</label>
               <textarea value={endComment} onChange={(e) => setEndComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Estado en que regresa, novedades, daños…" />
             </div>
-            <Button onClick={finishLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Finalizar uso y generar PDF de retorno</Button>
-          </div>
-        ) : mode === "fuel" ? (
-          <div className="space-y-4 rounded-xl border border-amber-200 dark:border-amber-800 p-4">
-            <p className="font-semibold text-amber-800 dark:text-amber-200">Registrar carga de combustible</p>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Input label="Km antes" type="number" value={fuelKmBefore} onChange={(e) => setFuelKmBefore(e.target.value)} className="h-11 text-base" />
-              <Input label="Km después" type="number" value={fuelKmAfter} onChange={(e) => setFuelKmAfter(e.target.value)} className="h-11 text-base" />
-              <Input label="Monto (Q)" type="number" step="0.01" value={fuelAmount} onChange={(e) => setFuelAmount(e.target.value)} className="h-11 text-base" />
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {FUEL_LABELS.map((label, i) => (
-                <CameraCaptureButton key={label} label={label} required size="sm" value={fuelPhotos[i]} onChange={(v) => setFuelPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
-              ))}
-            </div>
-            <Button onClick={addFuel} isLoading={saving} className="w-full min-h-[48px]" leftIcon={<Fuel className="w-4 h-4" />}>Guardar carga de combustible</Button>
+            <Button onClick={finishLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Cerrar bitácora al volver y generar PDF final</Button>
           </div>
         ) : (
           <>
@@ -443,17 +421,6 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
                     </a>
                   ))}
                 </div>
-              </div>
-            )}
-
-            {(current.fuelEntries || []).length > 0 && (
-              <div className="rounded-xl border border-amber-200 dark:border-amber-800 p-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-amber-700 mb-2">Cargas de combustible</p>
-                {(current.fuelEntries || []).map((f: any, i: number) => (
-                  <div key={f.id || i} className="text-xs text-gray-600 dark:text-gray-300 py-1 border-b last:border-0">
-                    #{i + 1} · {fmt(f.createdAt)}{f.amount ? ` · Q${f.amount}` : ""}{f.kmBefore ? ` · ${f.kmBefore} km` : ""}{f.kmAfter ? ` → ${f.kmAfter} km` : ""} · {f.photos?.length || f.photoCount || 0} fotos
-                  </div>
-                ))}
               </div>
             )}
 

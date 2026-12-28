@@ -1,104 +1,113 @@
 import PDFDocument from "pdfkit";
-import fs from "fs";
-import path from "path";
-
-function bufFromDataUrl(u?: string | null): Buffer | null {
-  try { if (!u || !u.startsWith("data:")) return null; return Buffer.from(u.split(",")[1] || "", "base64"); } catch { return null; }
-}
-function fmt(v: any) {
-  if (!v) return "-";
-  return new Date(v).toLocaleString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+import {
+  FLEET,
+  durationText,
+  fleetFooters,
+  fleetHeader,
+  fleetKeyValue,
+  fleetNote,
+  fleetSection,
+  fleetSignatures,
+  fmtGtDate,
+  fmtGtDateTime,
+  fmtGtTime,
+} from "@/lib/pdf-fleet-layout";
 
 export async function generateLuxuryTripPdf(trip: any): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "LETTER", margin: 42, autoBufferPages: true, bufferPages: true } as any);
+  const doc = new PDFDocument({ size: "LETTER", margin: 40, autoFirstPage: true, bufferPages: true });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => { doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject); });
-  const left = doc.page.margins.left; const right = doc.page.width - doc.page.margins.right; const contentW = right - left;
-  const ensure = (h: number) => { if (doc.y + h > doc.page.height - doc.page.margins.bottom) doc.addPage(); };
+  const closed = trip.status === "CERRADO" && !!trip.endAt;
 
-  let logo: Buffer | null = null;
-  try { const p = path.join(process.cwd(), "public", "logo.png"); if (fs.existsSync(p)) logo = fs.readFileSync(p); } catch {}
-  if (logo) { try { doc.image(logo, left, doc.page.margins.top, { width: 44, height: 44 }); } catch {} }
-  const tx = left + 54;
-  doc.font("Helvetica-Bold").fontSize(15).fillColor("#1e40af").text("LIVE PRODUCTIONS GT", tx, doc.page.margins.top);
-  doc.font("Helvetica").fontSize(9).fillColor("#444").text("Luxury VIP · Bitácora de Viaje", tx, doc.page.margins.top + 18);
-  doc.font("Helvetica").fontSize(9).fillColor("#555").text(`Viaje: ${trip.code} · ${trip.plate} - ${trip.vehicleName}`, tx, doc.page.margins.top + 30);
-  doc.moveTo(left, doc.page.margins.top + 52).lineTo(right, doc.page.margins.top + 52).stroke("#1e40af");
-  doc.y = doc.page.margins.top + 60;
+  fleetHeader(doc, {
+    title: "Luxury VIP · Bitácora de Viaje",
+    subtitle: "Servicio premium Mercedes-Benz",
+    code: trip.code || "—",
+    rightTitle: "Código de viaje",
+    statusText: closed ? "VIAJE CERRADO" : "VIAJE EN CURSO",
+    statusColor: closed ? FLEET.green : "#d97706",
+  });
 
-  const table = (rows: [string, string][]) => {
-    const lw = 150;
-    for (const [k, v] of rows) {
-      doc.font("Helvetica").fontSize(9);
-      const h = Math.max(13, doc.heightOfString(String(v ?? "-"), { width: contentW - lw - 6 }) + 3);
-      ensure(h);
-      const y = doc.y;
-      doc.font("Helvetica-Bold").fontSize(9).fillColor("#333").text(k, left, y, { width: lw, lineBreak: false });
-      doc.font("Helvetica").fontSize(9).fillColor("#222").text(String(v ?? "-"), left + lw, y, { width: contentW - lw });
-      doc.y = y + h;
-      doc.moveTo(left, y + h - 1).lineTo(right, y + h - 1).lineWidth(0.4).strokeColor("#e5e7eb").stroke();
-    }
-    doc.moveDown(0.5);
-  };
-
-  doc.font("Helvetica-Bold").fontSize(11).fillColor("#1e40af").text("Apertura / Salida", left, doc.y);
-  doc.moveDown(0.3);
-  table([
-    ["Cliente", trip.clientName || "-"], ["Pax", String(trip.pax ?? "-")], ["Piloto", trip.pilotName || "-"],
-    ["Vehículo", `${trip.plate} - ${trip.vehicleName}`], ["Salida", fmt(trip.startAt)], ["Km salida", `${trip.startKm} km`],
-    ["Ruta", trip.route || "-"], ["Inventario", trip.inventoryOut || "-"], ["Limpieza", trip.cleaningOut || "-"],
-    ["Combustible", trip.fuelOut || "-"], ["Aceite", trip.oilOut || "-"], ["Agua", trip.waterOut || "-"], ["Llantas", trip.tiresOut || "-"],
-    ["Observaciones", trip.obsOut || "-"],
-  ]);
+  fleetSection(doc, 1, "Datos del servicio");
+  const general: [string, string][] = [
+    ["Cliente", trip.clientName || "—"],
+    ["Pasajeros (pax)", trip.pax ? String(trip.pax) : "—"],
+    ["Piloto", trip.pilotName || "—"],
+    ["Vehículo / Placa", `${trip.vehicleName || "—"} · ${trip.plate || "—"}`],
+    ["Ruta", trip.route || "—"],
+    ["Salida", `${fmtGtDate(trip.startAt)} · ${fmtGtTime(trip.startAt)}`],
+    ["Km salida", `${trip.startKm} km`],
+    ["Inventario / Limpieza", `Inventario: ${trip.inventoryOut || "—"} · Limpieza: ${trip.cleaningOut || "—"}`],
+    ["Combustible / Aceite / Agua", `${trip.fuelOut || "—"} / ${trip.oilOut || "—"} / ${trip.waterOut || "—"}`],
+    ["Llantas", trip.tiresOut || "—"],
+  ];
+  fleetKeyValue(doc, general, { columns: 2, labelW: 122 });
+  if (trip.obsOut) fleetNote(doc, trip.obsOut, { title: "Observaciones de apertura", bg: FLEET.graySoft });
 
   if (Array.isArray(trip.stops) && trip.stops.length) {
-    doc.font("Helvetica-Bold").fontSize(11).fillColor("#1e40af").text(`Paradas (${trip.stops.length})`, left, doc.y);
-    doc.moveDown(0.3);
-    trip.stops.forEach((s: any) => {
-      ensure(28);
-      doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#111").text(`#${s.num} · ${fmt(s.at)} · ${s.place || "-"}`, left, doc.y, { width: contentW });
-      const extra = [s.activity ? `Actividad: ${s.activity}` : "", s.km != null ? `${s.km} km` : "", s.notes || ""].filter(Boolean).join(" · ");
-      if (extra) doc.font("Helvetica").fontSize(8).fillColor("#555").text(extra, left + 8, doc.y, { width: contentW - 8 });
-      doc.moveDown(0.2);
-    });
+    fleetSection(doc, 2, `Paradas realizadas (${trip.stops.length})`);
+    const left = doc.page.margins.left;
+    const totalW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const bottom = doc.page.height - doc.page.margins.bottom;
+    const cols = [{ w: 26, t: "#" }, { w: 122, t: "Lugar" }, { w: 96, t: "Fecha / hora" }, { w: 120, t: "Actividad" }, { w: 56, t: "Km" }, { w: totalW - 420, t: "Notas" }];
+    const headY = doc.y;
+    doc.rect(left, headY, totalW, 17).fill(FLEET.primary);
+    doc.font("Helvetica-Bold").fontSize(7.3).fillColor("#ffffff");
+    let hx = left;
+    cols.forEach((c) => { doc.text(c.t, hx + 5, headY + 5, { width: c.w - 10, lineBreak: false }); hx += c.w; });
+    doc.y = headY + 17;
+    let alt = false;
+    for (const s of trip.stops) {
+      doc.font("Helvetica").fontSize(8);
+      const place = String(s.place || "—");
+      const note = String(s.notes || "—");
+      const h1 = doc.heightOfString(place, { width: cols[1].w - 10 });
+      const h2 = doc.heightOfString(note, { width: cols[5].w - 10 });
+      const h3 = doc.heightOfString(String(s.activity || "—"), { width: cols[3].w - 10 });
+      const rowH = Math.max(20, Math.max(h1, h2, h3) + 9);
+      if (doc.y + rowH > bottom) { doc.addPage(); }
+      const y = doc.y;
+      if (alt) doc.rect(left, y, totalW, rowH).fill("#f8fafc");
+      const vals = [String(s.num ?? ""), place, `${fmtGtDate(s.at)} ${fmtGtTime(s.at)}`, String(s.activity || "—"), s.km != null ? `${s.km} km` : "—", note];
+      let x = left;
+      vals.forEach((v, i) => {
+        doc.font(i === 1 || i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(8).fillColor(i === 0 ? FLEET.blue : FLEET.dark).text(v, x + 5, y + 5, { width: cols[i].w - 10 });
+        x += cols[i].w;
+      });
+      doc.moveTo(left, y + rowH).lineTo(left + totalW, y + rowH).lineWidth(0.4).strokeColor(FLEET.border).stroke();
+      doc.y = y + rowH;
+      alt = !alt;
+    }
+    doc.moveDown(0.8);
   }
 
-  if (trip.status === "CERRADO" && trip.endAt) {
-    doc.font("Helvetica-Bold").fontSize(11).fillColor("#1e40af").text("Cierre / Retorno", left, doc.y);
-    doc.moveDown(0.3);
-    table([
-      ["Entrada", fmt(trip.endAt)], ["Km entrada", `${trip.endKm} km`], ["Km recorridos", `${trip.kmTotal ?? Math.max(0, Number(trip.endKm || 0) - Number(trip.startKm || 0))} km`],
-      ["Inventario", trip.inventoryIn || "-"], ["Limpieza", trip.cleaningIn || "-"], ["Combustible", trip.fuelIn || "-"],
-      ["Aceite", trip.oilIn || "-"], ["Agua", trip.waterIn || "-"], ["Llantas", trip.tiresIn || "-"], ["Observaciones", trip.obsIn || "-"],
-    ]);
+  if (closed) {
+    fleetSection(doc, 3, "Cierre del servicio");
+    const kmTotal = trip.kmTotal ?? Math.max(0, Number(trip.endKm || 0) - Number(trip.startKm || 0));
+    const cierre: [string, string][] = [
+      ["Entrada / retorno", `${fmtGtDate(trip.endAt)} · ${fmtGtTime(trip.endAt)}`],
+      ["Duración", durationText(trip.startAt, trip.endAt)],
+      ["Km entrada", `${trip.endKm} km`],
+      ["Km recorridos", `${kmTotal} km`],
+      ["Inventario final", trip.inventoryIn || "—"],
+      ["Limpieza final", trip.cleaningIn || "—"],
+      ["Combustible / Aceite / Agua", `${trip.fuelIn || "—"} / ${trip.oilIn || "—"} / ${trip.waterIn || "—"}`],
+      ["Llantas", trip.tiresIn || "—"],
+    ];
+    fleetKeyValue(doc, cierre, { columns: 2, labelW: 122 });
+    if (trip.obsIn) fleetNote(doc, trip.obsIn, { title: "Observaciones de cierre", bg: FLEET.amberSoft, border: "#fcd34d" });
   }
 
-  if (trip.signatureOut && bufFromDataUrl(trip.signatureOut)) {
-    ensure(88);
-    const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(8).fillColor("#555").text("Firma de apertura / entrega", left, y);
-    doc.rect(left, y + 11, 220, 58).stroke("#cbd5e1");
-    try { doc.image(bufFromDataUrl(trip.signatureOut)!, left + 4, y + 14, { fit: [212, 52], align: "center", valign: "center" }); } catch {}
-    doc.y = y + 78;
-  }
-  if (trip.signatureIn && bufFromDataUrl(trip.signatureIn)) {
-    ensure(88);
-    const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(8).fillColor("#555").text("Firma de cierre / recepción del cliente", left, y);
-    doc.rect(left, y + 11, 220, 58).stroke("#cbd5e1");
-    try { doc.image(bufFromDataUrl(trip.signatureIn)!, left + 4, y + 14, { fit: [212, 52], align: "center", valign: "center" }); } catch {}
-    doc.y = y + 78;
-  }
+  fleetSection(doc, closed ? 4 : 3, "Firmas");
+  fleetSignatures(doc, [
+    { title: "Firma de apertura / entrega", name: trip.clientName || trip.pilotName || "", date: fmtGtDateTime(trip.startAt), dataUrl: trip.signatureOut || null, pending: trip.signatureOut ? undefined : "Sin firma registrada" },
+    closed
+      ? { title: "Firma de cierre / recepción del cliente", name: trip.pilotName || trip.clientName || "", date: fmtGtDateTime(trip.endAt), dataUrl: trip.signatureIn || null, pending: trip.signatureIn ? undefined : "Sin firma registrada" }
+      : { title: "Firma de cierre / recepción del cliente", pending: "Pendiente de firma al cerrar el viaje" },
+  ]);
 
-  const range = doc.bufferedPageRange();
-  for (let i = range.start; i < range.start + range.count; i++) {
-    doc.switchToPage(i);
-    const bm = doc.page.margins.bottom; doc.page.margins.bottom = 0;
-    doc.font("Helvetica").fontSize(7).fillColor("#9ca3af").text("Luxury VIP · Documento generado por Live Productions GT", left, doc.page.height - 24, { width: 340, lineBreak: false });
-    doc.page.margins.bottom = bm;
-  }
+  fleetFooters(doc, `Live Productions GT · Control de Flota · Luxury VIP${trip.code ? ` · ${trip.code}` : ""}`, "Luxury VIP");
   doc.end();
   return done;
 }
