@@ -43,13 +43,25 @@ export async function GET(request: NextRequest) {
     const to = params.get("to") || quick.to;
     const { start, end } = parseRange(from, to);
     const type = params.get("type") || undefined;
+    const search = (params.get("search") || "").trim();
+    const order = params.get("order") === "asc" ? "asc" : "desc";
 
     const where: Record<string, unknown> = { createdAt: { gte: start, lte: end } };
     if (type) where.type = type;
+    if (search) {
+      where.OR = [
+        { itemName: { contains: search, mode: "insensitive" } },
+        { notes: { contains: search, mode: "insensitive" } },
+        { type: { contains: search, mode: "insensitive" } },
+        { fromWarehouse: { contains: search, mode: "insensitive" } },
+        { toWarehouse: { contains: search, mode: "insensitive" } },
+        { user: { name: { contains: search, mode: "insensitive" } } },
+      ];
+    }
 
     const rows = await prisma.bitacoraEntry.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: { createdAt: order },
       take: 5000,
       include: {
         user: { select: { name: true } },

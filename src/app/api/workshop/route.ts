@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { notifyApprovers } from "@/lib/approvals";
 import { logBitacora } from "@/lib/bitacora";
-import { canManageInventory } from "@/lib/inventory-access";
+import {
+  canManageWorkshop,
+  isWarehouseLead,
+  isWorkshopTechnicianProfile,
+} from "@/lib/inventory-access";
 import { DEFAULT_WAREHOUSE, REPAIR_RESPONSIBLE } from "@/lib/inventory";
 
 export const runtime = "nodejs";
@@ -63,10 +67,12 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// Registrar entrada a taller.
-// - Encargados de inventario/bodega/taller (José, Fátima, admin): registro directo y lineal.
-//   Descuenta del disponible (quantity) y suma a reparación (repairQty) en la misma transacción.
-// - Otros usuarios: se mantiene el flujo de solicitud con aprobación de un admin.
+// Flujo dual:
+//  - "envio"   (Bodega → Taller): Fatima/bodega o admin envían el equipo. El ticket
+//              queda PENDIENTE de recepción en taller y el inventario ya sale de disponible.
+//  - "entrada" (Taller): José/admin recibe o registra entrada directa a taller,
+//              con diagnóstico, estado, repuesto, fotos, etc. Sale de disponible.
+//  - "approval": usuarios sin permisos de bodega/taller siguen creando solicitud.
 export async function POST(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
@@ -81,10 +87,19 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
-    const manager = canManageInventory(actor);
-    const photos: string[] = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean).slice(0, 6) : [];
+    const isBodega = isWarehouseLead(actor);
+    const isTaller = canManageWorkshop(actor);
+    const sharedPhotos: string[] = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean).slice(0, 6) : [];
     const assignedToInput = body.assignedToId ? String(body.assignedToId) : "";
     const sharedIssue = String(body.issue || body.problem || "").trim().slice(0, 500);
+    const requestedFlow = String(body.flow || "").toLowerCase();
+
+    if (requestedFlow === "envio" && !isBodega) {
+      throw new WorkshopError("Solo bodega (Fátima) o un admin puede enviar equipo a taller", 403);
+    }
+    if (requestedFlow === "entrada" && !isTaller) {
+      throw new WorkshopError("Solo el técnico de taller (José) o un admin puede registrar entrada a taller", 403);
+    }
 
     const rawItems: any[] = Array.isArray(body.items) && body.items.length
       ? body.items
@@ -99,10 +114,16 @@ export async function POST(request: NextRequest) {
         ];
 
     if (!rawItems.length) throw new WorkshopError("Agrega al menos un ítem del inventario", 400);
-    if (rawItems.length > 50) throw new WorkshopError("Máximo 50 ítems por recepción", 400);
+    if (rawItems.length > 50) throw new WorkshopError("Máximo 50 ítems por registro", 400);
 
-    if (!manager) {
-      // Flujo con aprobación (usuarios sin permiso de inventario).
+    let flow: "envio" | "entrada" | "approval";
+    if (!isBodega && !isTaller) flow = "approval";
+    else if (isBodega && isTaller) flow = requestedFlow === "entrada" ? "entrada" : "envio"; // admin elige; por defecto envío desde bodega
+    else if (isTaller) flow = "entrada";
+    else flow = "envio";
+
+    // ---- Flujo con aprobación (usuarios sin permisos de bodega/taller) ----
+    if (flow === "approval") {
       const first = rawItems[0];
       const issue = String(first.issue || sharedIssue || "").trim();
       if (!issue || (!first.inventoryItemId && !first.itemName)) {
@@ -132,7 +153,7 @@ export async function POST(request: NextRequest) {
           previousStatus: inv?.status || null,
           reason: issue,
           notes: body.notes ? String(body.notes).slice(0, 1000) : null,
-          photos,
+          photos: sharedPhotos,
           requestedById: actor.id,
         },
       });
@@ -155,7 +176,7 @@ export async function POST(request: NextRequest) {
         approvalRequestId: req.id,
         userId: actor.id,
         notes: `Solicitud de envío a taller: ${issue}`,
-        photos,
+        photos: sharedPhotos,
       });
       return NextResponse.json({
         success: true,
@@ -164,7 +185,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // ---- Registro directo (lineal) ----
+    const isEnvio = flow === "envio";
+
+    // ---- Registro directo (envío desde bodega o entrada/recepción en taller) ----
     const INITIAL_STATUSES = new Set(["EN_REVISION", "EN_REPARACION", "REPARADO"]);
     type ParsedLine = {
       inventoryItemId: string;
@@ -188,7 +211,7 @@ export async function POST(request: NextRequest) {
         throw new WorkshopError(`Ítem #${index + 1}: selecciona un ítem real del inventario`, 400);
       }
       if (seen.has(inventoryItemId)) {
-        throw new WorkshopError("Hay un ítem repetido en la recepción; únelo en una sola línea", 400);
+        throw new WorkshopError("Hay un ítem repetido en la lista; únelo en una sola línea", 400);
       }
       seen.add(inventoryItemId);
       const qty = Number(raw?.quantity);
@@ -197,8 +220,35 @@ export async function POST(request: NextRequest) {
       }
       const issue = (String(raw?.issue || sharedIssue || "").trim() || "Sin problema reportado").slice(0, 500);
       const notesText = String(raw?.notes ?? body.notes ?? "").trim().slice(0, 1000);
-      const diagnostic = String(raw?.diagnostic ?? "").trim().slice(0, 1000) || null;
+      const receivedAt = parseGuatemalaDate(raw?.receivedAt ?? body.receivedAt);
+      const linePhotos: string[] = (
+        Array.isArray(raw?.photos) && raw.photos.length ? raw.photos : sharedPhotos
+      )
+        .map(String)
+        .filter(Boolean)
+        .slice(0, 4);
 
+      if (isEnvio) {
+        // Bodega solo reporta qué se envía, cantidad, por qué y observaciones.
+        parsed.push({
+          inventoryItemId,
+          quantity: qty,
+          issue,
+          notes: notesText || null,
+          diagnostic: null,
+          needsPart: false,
+          partName: null,
+          partStatus: "NO_REQUIERE",
+          partNotes: null,
+          status: "PENDIENTE",
+          receivedAt,
+          photos: linePhotos,
+        });
+        return;
+      }
+
+      // Taller: recepción/entrada directa con todos los datos técnicos.
+      const diagnostic = String(raw?.diagnostic ?? "").trim().slice(0, 1000) || null;
       const partNameRaw = String(raw?.partName ?? "").trim().slice(0, 200);
       const needsPart = raw?.needsPart !== undefined ? !!raw.needsPart : Boolean(partNameRaw);
       const partName = needsPart ? partNameRaw || null : null;
@@ -211,16 +261,8 @@ export async function POST(request: NextRequest) {
         throw new WorkshopError(`Ítem #${index + 1}: escribe cuál es el repuesto que se necesita`, 400);
       }
       const partNotes = needsPart ? String(raw?.partNotes ?? "").trim().slice(0, 1000) || null : null;
-
       const statusRaw = String(raw?.status || "EN_REVISION").toUpperCase();
       const status = INITIAL_STATUSES.has(statusRaw) ? statusRaw : "EN_REVISION";
-      const receivedAt = parseGuatemalaDate(raw?.receivedAt);
-      const linePhotos: string[] = (
-        Array.isArray(raw?.photos) && raw.photos.length ? raw.photos : photos
-      )
-        .map(String)
-        .filter(Boolean)
-        .slice(0, 4);
 
       parsed.push({
         inventoryItemId,
@@ -238,7 +280,8 @@ export async function POST(request: NextRequest) {
       });
     });
 
-    const assignedToId = assignedToInput || (await resolveTechnicianId());
+    // Solo técnicos de taller (por cargo "Taller" o José Marroquín) pueden ser asignados.
+    const assignedToId = await resolveTechnicianId(assignedToInput);
 
     const result = await prisma.$transaction(async (tx) => {
       const inventory = await tx.inventoryItem.findMany({
@@ -278,6 +321,29 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        const logComment = isEnvio
+          ? [
+              `Enviado a taller por ${actor.name} (bodega): ${line.issue}`,
+              line.notes || "",
+              "Pendiente de recepción en taller por el técnico.",
+              `Inventario: ${inv.quantity} disponibles → ${inv.quantity - line.quantity} · ${inv.repairQty + line.quantity} en taller`,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : [
+              `Recibido en taller por ${actor.name}: ${line.issue}`,
+              line.diagnostic ? `Diagnóstico inicial: ${line.diagnostic}` : "",
+              line.needsPart
+                ? `Repuesto: ${line.partName || "por definir"} (${
+                    line.partStatus === "COMPRADO" ? "comprado / en camino" : "pendiente de comprar"
+                  })${line.partNotes ? ` · ${line.partNotes}` : ""}`
+                : "",
+              line.notes || "",
+              `Inventario: ${inv.quantity} disponibles → ${inv.quantity - line.quantity} · ${inv.repairQty + line.quantity} en taller`,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
         const ticket = await tx.workshopItem.create({
           data: {
             inventoryItemId: inv.id,
@@ -299,22 +365,11 @@ export async function POST(request: NextRequest) {
             deliveredAt: line.receivedAt,
             deliveryPhotos: line.photos,
             notes: line.notes,
+            ...(isEnvio ? {} : { receivedById: actor.id, receptionAt: line.receivedAt }),
             logs: {
               create: {
-                action: "RECEPCION_TALLER",
-                comment: [
-                  `Recibido en taller: ${line.issue}`,
-                  line.diagnostic ? `Diagnóstico inicial: ${line.diagnostic}` : "",
-                  line.needsPart
-                    ? `Repuesto: ${line.partName || "por definir"} (${
-                        line.partStatus === "COMPRADO" ? "comprado / en camino" : "pendiente de comprar"
-                      })${line.partNotes ? ` · ${line.partNotes}` : ""}`
-                    : "",
-                  line.notes || "",
-                  `Inventario: ${inv.quantity} disponibles → ${inv.quantity - line.quantity} · ${inv.repairQty + line.quantity} en taller`,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
+                action: isEnvio ? "ENVIO_TALLER" : "RECEPCION_TALLER",
+                comment: logComment,
                 quantity: line.quantity,
                 status: line.status,
                 userId: actor.id,
@@ -333,9 +388,13 @@ export async function POST(request: NextRequest) {
             fromWarehouse: inv.warehouse || DEFAULT_WAREHOUSE,
             toWarehouse: "Taller",
             quantity: line.quantity,
-            note: `Entrada a taller: ${line.issue}${line.diagnostic ? ` · Diagnóstico: ${line.diagnostic}` : ""}${
-              line.needsPart ? ` · Repuesto: ${line.partName || "por definir"} (${line.partStatus})` : ""
-            }${line.notes ? ` · ${line.notes}` : ""}`,
+            note: [
+              isEnvio ? "Envío a taller (bodega → taller)" : "Entrada a taller",
+              `: ${line.issue}`,
+              line.diagnostic ? ` · Diagnóstico: ${line.diagnostic}` : "",
+              line.needsPart ? ` · Repuesto: ${line.partName || "por definir"} (${line.partStatus})` : "",
+              line.notes ? ` · ${line.notes}` : "",
+            ].join(""),
             userId: actor.id,
           },
         });
@@ -346,7 +405,7 @@ export async function POST(request: NextRequest) {
 
     for (const ticket of result) {
       await logBitacora({
-        type: "ENTREGA_TALLER",
+        type: isEnvio ? "ENVIO_TALLER" : "RECEPCION_TALLER",
         itemName: ticket.itemName,
         quantity: ticket.quantity,
         inventoryItemId: ticket.inventoryItemId,
@@ -354,21 +413,40 @@ export async function POST(request: NextRequest) {
         userId: actor.id,
         fromWarehouse: ticket.warehouse || DEFAULT_WAREHOUSE,
         toWarehouse: "Taller",
-        notes: `Recibido en taller por ${actor.name}: ${ticket.issue}${
-          ticket.diagnostic ? ` · Diagnóstico inicial: ${ticket.diagnostic}` : ""
-        }${ticket.needsPart ? ` · Repuesto: ${ticket.partName || "por definir"} (${ticket.partStatus})` : ""}${
-          ticket.notes ? ` · ${ticket.notes}` : ""
-        }`,
-        photos: ticket.deliveryPhotos || photos,
+        notes: isEnvio
+          ? `Enviado a taller por ${actor.name} (bodega): ${ticket.issue}${ticket.notes ? ` · ${ticket.notes}` : ""} · Pendiente de recepción en taller`
+          : `Recibido en taller por ${actor.name}: ${ticket.issue}${
+              ticket.diagnostic ? ` · Diagnóstico inicial: ${ticket.diagnostic}` : ""
+            }${ticket.needsPart ? ` · Repuesto: ${ticket.partName || "por definir"} (${ticket.partStatus})` : ""}${
+              ticket.notes ? ` · ${ticket.notes}` : ""
+            }`,
+        photos: ticket.deliveryPhotos || sharedPhotos,
         toStatus: ticket.status,
       }).catch(() => {});
+      await prisma.activity
+        .create({
+          data: {
+            userId: actor.id,
+            action: isEnvio ? "ENVIO_TALLER" : "RECEPCION_TALLER",
+            resource: "WORKSHOP",
+            resourceId: ticket.id,
+            details: isEnvio
+              ? `Envió a taller: ${ticket.quantity} × ${ticket.itemName} · ${ticket.issue}`
+              : `Recibió en taller: ${ticket.quantity} × ${ticket.itemName} · ${ticket.issue}`,
+          },
+        })
+        .catch(() => {});
     }
 
     const totalUnits = result.reduce((sum, t) => sum + t.quantity, 0);
     const single = result.length === 1;
     const message = single
-      ? `"${result[0].itemName}" registrado en taller (${result[0].quantity} u). Inventario actualizado: disponible ${result[0].inventoryItem?.quantity ?? ""} · en taller ${result[0].inventoryItem?.repairQty ?? ""}.`
-      : `${result.length} ítems registrados en taller · ${totalUnits} unidades. Inventario actualizado.`;
+      ? isEnvio
+        ? `"${result[0].itemName}" enviado a taller (${result[0].quantity} u). Queda pendiente de recepción por el técnico; ya no está disponible (${result[0].inventoryItem?.quantity ?? ""} disponibles · ${result[0].inventoryItem?.repairQty ?? ""} en taller).`
+        : `"${result[0].itemName}" registrado en taller (${result[0].quantity} u). Inventario actualizado: disponible ${result[0].inventoryItem?.quantity ?? ""} · en taller ${result[0].inventoryItem?.repairQty ?? ""}.`
+      : isEnvio
+        ? `${result.length} ítems enviados a taller · ${totalUnits} unidades. Pendientes de recepción por el técnico.`
+        : `${result.length} ítems registrados en taller · ${totalUnits} unidades. Inventario actualizado.`;
 
     return NextResponse.json(
       {
@@ -401,10 +479,30 @@ function parseGuatemalaDate(value: unknown): Date {
   return new Date();
 }
 
-async function resolveTechnicianId(): Promise<string> {
+// Devuelve el id de un técnico de taller válido (cargo Taller o José Marroquín).
+async function resolveTechnicianId(preferred?: string | null): Promise<string> {
+  if (preferred) {
+    const u = await prisma.user.findUnique({
+      where: { id: preferred },
+      select: { id: true, active: true, position: true, name: true },
+    });
+    if (u && u.active && isWorkshopTechnicianProfile(u)) return u.id;
+  }
   const jose = await prisma.user.findFirst({
-    where: { name: { contains: "Marroquin", mode: "insensitive" }, active: true },
+    where: { active: true, name: { contains: "Marroquin", mode: "insensitive" } },
     select: { id: true },
   });
-  return jose?.id || "";
+  if (jose) return jose.id;
+  const tech = await prisma.user.findFirst({
+    where: {
+      active: true,
+      OR: [
+        { position: { contains: "taller", mode: "insensitive" } },
+        { position: { contains: "tecnico", mode: "insensitive" } },
+      ],
+    },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  return tech?.id || "";
 }

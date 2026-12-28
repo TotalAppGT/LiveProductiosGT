@@ -79,7 +79,6 @@ const navGroups: NavGroup[] = [
     items: [
     { label: "Cotizador", href: "/sistema/cotizador", icon: Calculator, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Historial de cotizaciones", href: "/sistema/cotizador-historial", icon: FileText, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
-    { label: "Bitácora del proyecto", href: "/sistema/bitacora-proyecto", icon: BookOpen, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Requerimiento de equipos", href: "/sistema/requerimiento-equipo", icon: ClipboardList, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Luxury Travel", href: "/sistema/luxury", icon: Crown, beta: true, badge: "NUEVO", roles: ["DUENO", "ADMIN", "JEFE"] },
     ],
@@ -127,12 +126,13 @@ const navGroups: NavGroup[] = [
     { label: "Ocupación", href: "/ocupacion", icon: TrendingUp, roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Monitoreo", href: "/monitoreo", icon: Activity, roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Seguimiento", href: "/seguimiento", icon: Eye },
-    { label: "Bitácora", href: "/bitacora", icon: BookOpen, roles: ["DUENO", "ADMIN", "JEFE"] },
-    { label: "Bitácora inventario", href: "/bitacora-inventario", icon: BookOpen },
+    { label: "Bitácora general", href: "/bitacora", icon: BookOpen, roles: ["DUENO", "ADMIN", "JEFE"] },
+    { label: "Bitácora inventario y taller", href: "/bitacora-inventario", icon: BookOpen },
     { label: "Notas", href: "/notas", icon: NotebookPen },
     { label: "Mapa", href: "/mapa", icon: MapPin },
     { label: "Notificaciones", href: "/notificaciones", icon: Bell, roles: ["DUENO", "ADMIN", "JEFE"] },
     { label: "Admin", href: "/admin", icon: Shield, roles: ["DUENO", "ADMIN"] },
+    { label: "Bitácora del proyecto", href: "/sistema/bitacora-proyecto", icon: BookOpen, roles: ["DUENO", "ADMIN", "JEFE"] },
     ],
   },
 ];

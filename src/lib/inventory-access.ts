@@ -43,3 +43,29 @@ export function isWarehouseLead(user: {
   const name = normalizeAccessText(user.name);
   return name.includes("fatima");
 }
+
+// Perfil de técnico de taller: se asigna por el cargo en Personal.
+// Para agregar otro técnico, ponerle en su perfil el cargo "Taller" (o "Técnico de taller").
+export function isWorkshopTechnicianProfile(user: {
+  position?: string | null;
+  name?: string | null;
+}): boolean {
+  if (!user) return false;
+  const position = normalizeAccessText(user.position);
+  if (/(^|\s)(taller|tecnico|tecnica|reparacion|reparaciones)(\s|$)/.test(position) || position.includes("taller")) return true;
+  const name = normalizeAccessText(user.name);
+  return name.includes("marroquin");
+}
+
+// Quién puede operar el lado de taller: recibir, diagnosticar, reparar,
+// marcar no reparado y entregar a bodega. Es Dueño/Admin/Jefe o un técnico
+// con cargo de Taller (José Marroquín).
+export function canManageWorkshop(user: {
+  role?: string | null;
+  position?: string | null;
+  name?: string | null;
+}): boolean {
+  if (!user) return false;
+  if (isAdminRole(user.role)) return true;
+  return isWorkshopTechnicianProfile(user);
+}

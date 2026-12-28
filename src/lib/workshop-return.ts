@@ -118,7 +118,7 @@ export async function returnWorkshopToBodega(opts: {
   const workshop = await prisma.workshopItem.update({ where: { id: current.id }, data });
 
   const logComment = [
-    `Entregado a bodega: ${returnedQty} u · ${destino}`,
+    `Recibido en bodega: ${returnedQty} u · ${destino}`,
     movedQty !== returnedQty
       ? `Inventario actualizado: ${movedQty} u (el resto no estaba en reparación)`
       : "",
@@ -130,7 +130,7 @@ export async function returnWorkshopToBodega(opts: {
   await prisma.workshopLog.create({
     data: {
       workshopItemId: current.id,
-      action: "DEVUELTO_A_BODEGA",
+      action: "RECEPCION_BODEGA",
       comment: logComment,
       quantity: returnedQty,
       status: workshop.status,

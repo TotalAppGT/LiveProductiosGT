@@ -14,18 +14,34 @@ export async function GET(request: NextRequest) {
     const type = params.get("type") || undefined;
     const warehouse = params.get("warehouse") || undefined;
     const itemId = params.get("itemId") || undefined;
+    const search = (params.get("search") || "").trim();
+    const order = params.get("order") === "asc" ? "asc" : "desc";
     const take = Math.min(parseInt(params.get("limit") || "500"), 2000);
 
     const where: Record<string, unknown> = { createdAt: { gte: start, lte: end } };
     if (type) where.type = type;
     if (itemId) where.inventoryItemId = itemId;
+    const and: Record<string, unknown>[] = [];
     if (warehouse) {
-      where.OR = [{ fromWarehouse: warehouse }, { toWarehouse: warehouse }];
+      and.push({ OR: [{ fromWarehouse: warehouse }, { toWarehouse: warehouse }] });
     }
+    if (search) {
+      and.push({
+        OR: [
+          { itemName: { contains: search, mode: "insensitive" } },
+          { notes: { contains: search, mode: "insensitive" } },
+          { type: { contains: search, mode: "insensitive" } },
+          { fromWarehouse: { contains: search, mode: "insensitive" } },
+          { toWarehouse: { contains: search, mode: "insensitive" } },
+          { user: { name: { contains: search, mode: "insensitive" } } },
+        ],
+      });
+    }
+    if (and.length) where.AND = and;
 
     const data = await prisma.bitacoraEntry.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: { createdAt: order },
       take,
       include: {
         user: { select: { id: true, name: true } },

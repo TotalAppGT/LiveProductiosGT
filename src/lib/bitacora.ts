@@ -20,12 +20,16 @@ export type BitacoraInput = {
 };
 
 export const BITACORA_LABELS: Record<string, string> = {
+  INGRESO: "Ingreso de producto",
   DEVOLUCION: "Devolución de cuadro",
   CARGO: "Cargo interno por pérdida",
   PRESTAMO: "Préstamo de inventario",
   DEVOLUCION_PRESTAMO: "Devolución de préstamo",
   ENTREGA_TALLER: "Entrega a taller",
-  RECEPCION_TALLER: "Recepción de taller",
+  ENVIO_TALLER: "Envío a taller (bodega)",
+  RECEPCION_TALLER: "Recepción en taller",
+  ENTREGA_BODEGA: "Entrega a bodega (taller)",
+  RECEPCION_BODEGA: "Recepción en bodega (Fátima)",
   PERDIDA: "Pérdida / faltante",
   REINTEGRO: "Reintegro a bodega",
   RECIBIDO: "Recibido en bodega",
@@ -37,6 +41,7 @@ export const BITACORA_LABELS: Record<string, string> = {
   AJUSTE: "Ajuste de inventario",
   CONSUMO: "Consumo de consumible",
   NO_REPARADO: "Equipo no reparado",
+  REINICIO_TALLER: "Reinicio / limpieza de taller",
 };
 
 export function parseRange(from?: string | null, to?: string | null) {

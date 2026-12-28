@@ -21,32 +21,40 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
-import { canManageInventory } from "@/lib/inventory-access";
+import {
+  canManageInventory,
+  canManageWorkshop,
+  isWarehouseLead,
+  isWorkshopTechnicianProfile,
+} from "@/lib/inventory-access";
 
 const STATUS_LABELS: Record<string, string> = {
-  PENDIENTE: "Pendiente",
+  PENDIENTE: "Por recibir en taller",
   EN_REVISION: "En revisión",
   EN_REPARACION: "En reparación",
-  REPARADO: "Reparado (listo para bodega)",
+  REPARADO: "Reparado (listo para entregar a bodega)",
   NO_REPARADO: "No reparado",
   POR_DESCARTAR: "Por descartar",
+  POR_RECIBIR_BODEGA: "Entregado a bodega · por recibir",
   DESCARTADO: "Descartado",
-  DEVUELTO_A_BODEGA: "Devuelto a bodega",
+  DEVUELTO_A_BODEGA: "Recibido en bodega",
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  PENDIENTE: "bg-slate-100 text-slate-700",
+  PENDIENTE: "bg-sky-100 text-sky-800",
   EN_REVISION: "bg-yellow-100 text-yellow-700",
   EN_REPARACION: "bg-orange-100 text-orange-700",
   REPARADO: "bg-emerald-100 text-emerald-700",
   NO_REPARADO: "bg-amber-100 text-amber-800",
   POR_DESCARTAR: "bg-red-100 text-red-700",
+  POR_RECIBIR_BODEGA: "bg-teal-100 text-teal-800",
   DESCARTADO: "bg-red-100 text-red-700",
   DEVUELTO_A_BODEGA: "bg-blue-100 text-blue-700",
 };
 
 const ACTION_LABELS: Record<string, string> = {
-  RECEPCION_TALLER: "Recepción en taller",
+  ENVIO_TALLER: "Envío a taller (bodega)",
+  RECEPCION_TALLER: "Recepción en taller (José)",
   REPARACION_INICIO: "Inicio de reparación",
   REPARACION: "Reparación",
   DIAGNOSTICO: "Diagnóstico / repuesto",
@@ -55,11 +63,21 @@ const ACTION_LABELS: Record<string, string> = {
   NO_REPARADO: "No reparado",
   SOLICITUD_DESCARTE: "Solicitud de descarte",
   DESCARTE: "Descarte / baja",
-  DEVUELTO_A_BODEGA: "Entrega a bodega",
+  ENTREGA_BODEGA: "Entregado a bodega (José)",
+  RECEPCION_BODEGA: "Recibido en bodega (Fátima)",
+  DEVUELTO_A_BODEGA: "Recibido en bodega",
   ACTUALIZACION_FORMULARIO: "Actualización (formulario)",
 };
 
-const OPEN_STATUSES = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"];
+const OPEN_STATUSES = [
+  "PENDIENTE",
+  "EN_REVISION",
+  "EN_REPARACION",
+  "REPARADO",
+  "NO_REPARADO",
+  "POR_DESCARTAR",
+  "POR_RECIBIR_BODEGA",
+];
 const CLOSED_STATUSES = ["DEVUELTO_A_BODEGA", "DESCARTADO"];
 
 type CartLine = {
@@ -76,7 +94,7 @@ type CartLine = {
   photos: string[];
 };
 
-type CommentAction = "COMENTARIO" | "REPARADO" | "NO_REPARADO" | "DESCARTADO";
+type CommentAction = "COMENTARIO" | "REPARADO" | "NO_REPARADO" | "DESCARTADO" | "ENVIADO_A_BODEGA";
 
 const COMMENT_MODAL_CONFIG: Record<CommentAction, { title: string; hint: string; placeholder: string; button: string; requireText?: boolean }> = {
   COMENTARIO: {
@@ -100,10 +118,16 @@ const COMMENT_MODAL_CONFIG: Record<CommentAction, { title: string; hint: string;
   },
   DESCARTADO: {
     title: "Dar de baja (descartar)",
-    hint: "Las unidades en taller pasan a pérdidas del inventario. Esta acción desconta el equipo de una vez y queda en la bitácora.",
+    hint: "Las unidades en taller pasan a pérdidas del inventario. Esta acción descuenta el equipo de una vez y queda en la bitácora.",
     placeholder: "Ej. placa quemada, no es reparable…",
     button: "Dar de baja",
     requireText: true,
+  },
+  ENVIADO_A_BODEGA: {
+    title: "Entregar a bodega (avisar a Fátima)",
+    hint: "El equipo queda como entregado a bodega y pendiente de recepción. Fátima (bodega) debe confirmar la recepción para que vuelva a estar disponible en el inventario.",
+    placeholder: "Ej: se reparó la fuente y se probó por 2 horas; se entrega con cables…",
+    button: "Marcar entregado a bodega",
   },
 };
 
@@ -169,9 +193,21 @@ function compressImage(file: File): Promise<string> {
 
 export default function TallerPage() {
   const { user, token } = useAuth();
-  const canManage = user
+  const canTaller = user
+    ? canManageWorkshop({ role: user.role, position: user.position, name: user.name })
+    : false;
+  const canBodega = user
+    ? isWarehouseLead({ role: user.role, position: user.position, name: user.name })
+    : false;
+  const canManageInv = user
     ? canManageInventory({ role: user.role, position: user.position, name: user.name })
     : false;
+  const isAdmin = user?.role === "DUENO" || user?.role === "ADMIN" || user?.role === "JEFE";
+  const showFlowTabs = canBodega && canTaller;
+
+  const [intakeFlow, setIntakeFlow] = useState<"envio" | "entrada">("entrada");
+  const activeFlow: "envio" | "entrada" = showFlowTabs ? intakeFlow : canTaller ? "entrada" : "envio";
+  const isEnvioFlow = activeFlow === "envio";
 
   const [items, setItems] = useState<any[]>([]);
   const [inventory, setInventory] = useState<any[]>([]);
@@ -208,7 +244,18 @@ export default function TallerPage() {
   const [commentModal, setCommentModal] = useState<{ item: any; action: CommentAction } | null>(null);
   const [commentText, setCommentText] = useState("");
 
-  // Devolución a bodega
+  // Recibir en taller (ticket enviado por bodega)
+  const [receiveModal, setReceiveModal] = useState<any>(null);
+  const [receiveDiag, setReceiveDiag] = useState("");
+  const [receiveStatus, setReceiveStatus] = useState("EN_REVISION");
+  const [receiveNeedsPart, setReceiveNeedsPart] = useState(false);
+  const [receivePartName, setReceivePartName] = useState("");
+  const [receivePartStatus, setReceivePartStatus] = useState("PENDIENTE");
+  const [receivePartNotes, setReceivePartNotes] = useState("");
+  const [receiveComment, setReceiveComment] = useState("");
+  const [receiveDate, setReceiveDate] = useState(todayInput());
+
+  // Recepción en bodega (Fátima confirma lo que entregó José)
   const [returnItem, setReturnItem] = useState<any>(null);
   const [returnQty, setReturnQty] = useState("1");
   const [returnWarehouse, setReturnWarehouse] = useState("Bodega Cristo Rey");
@@ -267,7 +314,33 @@ export default function TallerPage() {
     fetchData();
   }, [fetchData]);
 
+  // Flujo por defecto según el rol: bodega envía, taller recibe.
+  useEffect(() => {
+    if (!user) return;
+    const b = isWarehouseLead({ role: user.role, position: user.position, name: user.name });
+    const t = canManageWorkshop({ role: user.role, position: user.position, name: user.name });
+    if (b && !t) setIntakeFlow("envio");
+    else if (t && !b) setIntakeFlow("entrada");
+  }, [user]);
+
   const jose = useMemo(() => users.find((u: any) => /marroquin/i.test(u.name || "")), [users]);
+
+  // Solo técnicos de taller (cargo "Taller" / "Técnico" en Personal, o José Marroquín).
+  const technicians = useMemo(
+    () =>
+      users.filter(
+        (u: any) =>
+          u.active !== false &&
+          isWorkshopTechnicianProfile({ position: u.position, name: u.name })
+      ),
+    [users]
+  );
+  const defaultTech = useMemo(
+    () => technicians.find((u: any) => /marroquin/i.test(u.name || "")) || technicians[0] || jose || null,
+    [technicians, jose]
+  );
+  const techName = defaultTech?.name || "José Marroquín";
+  const showTechSelect = technicians.length > 1;
 
   const cartCountById = useMemo(() => {
     const map = new Map<string, number>();
@@ -408,7 +481,7 @@ export default function TallerPage() {
         toast.error(`Escribe por qué se fue a taller "${inv.name}" (problema)`);
         return;
       }
-      if (line.needsPart && !line.partName.trim()) {
+      if (!isEnvioFlow && line.needsPart && !line.partName.trim()) {
         toast.error(`Escribe cuál es el repuesto que necesita "${inv.name}"`);
         return;
       }
@@ -421,13 +494,18 @@ export default function TallerPage() {
     const linesText = cart
       .map((line) => {
         const inv = inventory.find((i: any) => i.id === line.inventoryItemId)!;
+        if (isEnvioFlow) {
+          return `• ${line.quantity} × ${inv.name} (disponible ${inv.quantity} → ${inv.quantity - line.quantity})`;
+        }
         return `• ${line.quantity} × ${inv.name} (disponible ${inv.quantity} → ${inv.quantity - line.quantity}) · ${
           STATUS_SHORT[line.status] || line.status
         }${line.needsPart ? ` · repuesto: ${line.partName.trim()}` : ""}`;
       })
       .join("\n");
     const ok = window.confirm(
-      `¿Registrar ${cart.length} ítem(s) en taller?\n\nFecha de recepción: ${receivedDate}\n${linesText}\n\nLas unidades salen de disponible y pasan a “en taller” (no disponibles para cuadros).`
+      isEnvioFlow
+        ? `¿Enviar ${cart.length} ítem(s) a taller?\n\nFecha de envío: ${receivedDate}\n${linesText}\n\nLas unidades salen de disponible y quedan PENDIENTES de recepción por José (técnico de taller).`
+        : `¿Registrar ${cart.length} ítem(s) en taller?\n\nFecha de recepción: ${receivedDate}\n${linesText}\n\nLas unidades salen de disponible y pasan a “en taller” (no disponibles para cuadros).`
     );
     if (!ok) return;
 
@@ -438,21 +516,33 @@ export default function TallerPage() {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          items: cart.map((line) => ({
-            inventoryItemId: line.inventoryItemId,
-            quantity: line.quantity,
-            issue: line.issue.trim(),
-            diagnostic: line.diagnostic.trim() || undefined,
-            status: line.status,
-            needsPart: line.needsPart,
-            partName: line.needsPart ? line.partName.trim() : undefined,
-            partStatus: line.needsPart ? line.partStatus : "NO_REQUIERE",
-            partNotes: line.needsPart ? line.partNotes.trim() || undefined : undefined,
-            notes: line.notes.trim() || undefined,
-            receivedAt: receivedDate || undefined,
-            photos: line.photos,
-          })),
-          assignedToId: assignedToId || jose?.id || null,
+          flow: activeFlow,
+          items: cart.map((line) =>
+            isEnvioFlow
+              ? {
+                  inventoryItemId: line.inventoryItemId,
+                  quantity: line.quantity,
+                  issue: line.issue.trim(),
+                  notes: line.notes.trim() || undefined,
+                  receivedAt: receivedDate || undefined,
+                  photos: line.photos,
+                }
+              : {
+                  inventoryItemId: line.inventoryItemId,
+                  quantity: line.quantity,
+                  issue: line.issue.trim(),
+                  diagnostic: line.diagnostic.trim() || undefined,
+                  status: line.status,
+                  needsPart: line.needsPart,
+                  partName: line.needsPart ? line.partName.trim() : undefined,
+                  partStatus: line.needsPart ? line.partStatus : "NO_REQUIERE",
+                  partNotes: line.needsPart ? line.partNotes.trim() || undefined : undefined,
+                  notes: line.notes.trim() || undefined,
+                  receivedAt: receivedDate || undefined,
+                  photos: line.photos,
+                }
+          ),
+          assignedToId: assignedToId || defaultTech?.id || jose?.id || null,
           photos: intakePhotos,
         }),
       });
@@ -462,9 +552,9 @@ export default function TallerPage() {
         return;
       }
       const created: any[] = Array.isArray(json.data) ? json.data : json.data ? [json.data] : [];
-      toast.success(json.message || "Registrado en taller");
+      toast.success(json.message || (isEnvioFlow ? "Enviado a taller" : "Registrado en taller"));
       setLastResult({
-        message: json.message || "Registrado en taller",
+        message: json.message || (isEnvioFlow ? "Enviado a taller" : "Registrado en taller"),
         lines: created.map((t) => ({
           itemName: t.itemName,
           quantity: t.quantity,
@@ -547,6 +637,56 @@ export default function TallerPage() {
     setCommentText("");
   }
 
+  function openReceiveModal(item: any) {
+    setReceiveModal(item);
+    setReceiveDiag(item.diagnostic || "");
+    setReceiveStatus("EN_REVISION");
+    setReceiveNeedsPart(false);
+    setReceivePartName("");
+    setReceivePartStatus("PENDIENTE");
+    setReceivePartNotes("");
+    setReceiveComment("");
+    setReceiveDate(todayInput());
+  }
+
+  async function submitReceive() {
+    if (!receiveModal || !token || saving) return;
+    if (receiveNeedsPart && !receivePartName.trim()) {
+      toast.error("Escribe cuál es el repuesto que necesita");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/workshop/${receiveModal.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          status: "RECIBIR_TALLER",
+          initialStatus: receiveStatus,
+          diagnostic: receiveDiag.trim(),
+          needsPart: receiveNeedsPart,
+          partName: receiveNeedsPart ? receivePartName.trim() : "",
+          partStatus: receiveNeedsPart ? receivePartStatus : "NO_REQUIERE",
+          partNotes: receiveNeedsPart ? receivePartNotes.trim() : "",
+          comment: receiveComment.trim() || undefined,
+          receivedAt: receiveDate || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        toast.success(json.message || "Recibido en taller");
+        setReceiveModal(null);
+        fetchData();
+      } else {
+        toast.error(json?.error || "No se pudo recibir en taller");
+      }
+    } catch {
+      toast.error("Error de conexión al recibir en taller");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function submitCommentAction() {
     if (!commentModal) return;
     const config = COMMENT_MODAL_CONFIG[commentModal.action];
@@ -600,7 +740,7 @@ export default function TallerPage() {
     if (!returnItem) return;
     setSaving(true);
     try {
-      const ok = await updateStatus(returnItem, "DEVUELTO_A_BODEGA", {
+      const ok = await updateStatus(returnItem, "RECIBIDO_BODEGA", {
         returnQty: Number(returnQty) || undefined,
         toWarehouse: returnWarehouse,
         notes: returnNotes.trim() || undefined,
@@ -809,72 +949,111 @@ export default function TallerPage() {
           </div>
 
           {open ? (
-            <div className="flex flex-col gap-2 min-w-[190px] shrink-0">
-              <button
-                onClick={() => openDiagnostic(item)}
-                className="px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 min-h-[40px]"
-              >
-                📝 Diagnóstico / repuesto
-              </button>
-              <button
-                onClick={() => openCommentModal(item, "COMENTARIO")}
-                className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 min-h-[40px] inline-flex items-center justify-center gap-1"
-              >
-                <MessageSquarePlus className="w-4 h-4" /> Comentario
-              </button>
-
-              {(item.status === "PENDIENTE" || item.status === "EN_REVISION") && (
+            <div className="flex flex-col gap-2 min-w-[200px] shrink-0">
+              {item.status === "PENDIENTE" && canTaller && (
                 <button
-                  onClick={() => updateStatus(item, "EN_REPARACION")}
-                  className="px-3 py-3 rounded-lg text-sm font-bold bg-orange-500 text-white hover:bg-orange-600"
+                  onClick={() => openReceiveModal(item)}
+                  className="px-3 py-3 rounded-lg text-sm font-bold bg-sky-600 text-white hover:bg-sky-700"
                 >
-                  🔧 Iniciar reparación
+                  📥 Recibir en taller
+                </button>
+              )}
+              {item.status === "PENDIENTE" && !canTaller && (
+                <div className="px-3 py-2 rounded-lg text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 text-center">
+                  📦 Enviado por bodega
+                  <br />
+                  Esperando recepción de José
+                </div>
+              )}
+
+              {item.status !== "PENDIENTE" && canTaller && (
+                <>
+                  <button
+                    onClick={() => openDiagnostic(item)}
+                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 min-h-[40px]"
+                  >
+                    📝 Diagnóstico / repuesto
+                  </button>
+
+                  {item.status === "EN_REVISION" && (
+                    <button
+                      onClick={() => updateStatus(item, "EN_REPARACION")}
+                      className="px-3 py-3 rounded-lg text-sm font-bold bg-orange-500 text-white hover:bg-orange-600"
+                    >
+                      🔧 Iniciar reparación
+                    </button>
+                  )}
+
+                  {(item.status === "EN_REPARACION" || item.status === "NO_REPARADO") && (
+                    <button
+                      onClick={() => openCommentModal(item, "REPARADO")}
+                      className="px-3 py-3 rounded-lg text-sm font-bold bg-green-500 text-white hover:bg-green-600"
+                    >
+                      ✅ Marcar reparado
+                    </button>
+                  )}
+
+                  {(item.status === "EN_REVISION" || item.status === "EN_REPARACION") && (
+                    <button
+                      onClick={() => openCommentModal(item, "NO_REPARADO")}
+                      className="px-3 py-2 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    >
+                      ⚠️ No reparado
+                    </button>
+                  )}
+
+                  {(item.status === "REPARADO" || item.status === "NO_REPARADO") && (
+                    <button
+                      onClick={() => openCommentModal(item, "ENVIADO_A_BODEGA")}
+                      className="px-3 py-3 rounded-lg text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                    >
+                      📦 Entregar a bodega
+                    </button>
+                  )}
+
+                  {!["POR_DESCARTAR", "POR_RECIBIR_BODEGA"].includes(item.status) && (
+                    <button
+                      onClick={() => openCommentModal(item, "DESCARTADO")}
+                      className="px-3 py-2 rounded-lg text-xs font-bold bg-red-100 text-red-700 hover:bg-red-200"
+                    >
+                      ❌ Descartar (baja)
+                    </button>
+                  )}
+                </>
+              )}
+
+              {(canTaller || canBodega) && item.status !== "PENDIENTE" && (
+                <button
+                  onClick={() => openCommentModal(item, "COMENTARIO")}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 min-h-[40px] inline-flex items-center justify-center gap-1"
+                >
+                  <MessageSquarePlus className="w-4 h-4" /> Comentario
                 </button>
               )}
 
-              {(item.status === "EN_REPARACION" || item.status === "NO_REPARADO") && (
-                <button
-                  onClick={() => openCommentModal(item, "REPARADO")}
-                  className="px-3 py-3 rounded-lg text-sm font-bold bg-green-500 text-white hover:bg-green-600"
-                >
-                  ✅ Marcar reparado
-                </button>
-              )}
-
-              {(item.status === "EN_REVISION" || item.status === "EN_REPARACION") && (
-                <button
-                  onClick={() => openCommentModal(item, "NO_REPARADO")}
-                  className="px-3 py-2 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 hover:bg-amber-200"
-                >
-                  ⚠️ No reparado
-                </button>
-              )}
-
-              {canManage && item.status !== "POR_DESCARTAR" && (
+              {item.status === "POR_RECIBIR_BODEGA" && canBodega && (
                 <button
                   onClick={() => openReturn(item)}
                   className="px-3 py-3 rounded-lg text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700"
                 >
-                  📦 Entregar a bodega
+                  ✅ Recibir en bodega
                 </button>
               )}
-
-              {!canManage && (item.status === "REPARADO" || item.status === "POR_DESCARTAR") && (
-                <div className="px-3 py-2 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 text-center">
-                  ⏳ Esperando aprobación admin
+              {item.status === "POR_RECIBIR_BODEGA" && !canBodega && (
+                <div className="px-3 py-2 rounded-lg text-xs font-medium bg-teal-50 text-teal-800 border border-teal-200 text-center">
+                  ⏳ Entregado a bodega
+                  <br />
+                  Esperando recepción de Fátima
                 </div>
               )}
 
-              {(canManage || item.status === "EN_REVISION" || item.status === "EN_REPARACION") && (
-                <button
-                  onClick={() => openCommentModal(item, "DESCARTADO")}
-                  className="px-3 py-2 rounded-lg text-xs font-bold bg-red-100 text-red-700 hover:bg-red-200"
-                >
-                  ❌ Descartar (baja)
-                </button>
+              {item.status !== "PENDIENTE" && !canTaller && item.status !== "POR_RECIBIR_BODEGA" && canBodega && (
+                <div className="px-3 py-2 rounded-lg text-xs font-medium bg-gray-50 text-gray-500 border border-gray-200 text-center">
+                  🔧 En manos de taller
+                </div>
               )}
 
-              {canManage && (
+              {isAdmin && (
                 <button
                   onClick={() => deleteItem(item)}
                   className="px-3 py-2 rounded-lg text-xs text-gray-500 hover:bg-gray-100 inline-flex items-center justify-center gap-1"
@@ -884,7 +1063,7 @@ export default function TallerPage() {
               )}
             </div>
           ) : (
-            canManage && (
+            isAdmin && (
               <div className="shrink-0">
                 <button
                   onClick={() => deleteItem(item)}
@@ -918,14 +1097,14 @@ export default function TallerPage() {
             <Wrench className="w-6 h-6" /> Taller
           </h1>
           <p className="text-sm text-gray-500">
-            Recepción → diagnóstico → reparación → entrega a bodega. Todo queda en bitácora y descuenta del inventario disponible.
+            Flujo: Bodega (Fátima) envía → José recibe en taller → diagnóstico y reparación → José entrega a bodega → Fátima confirma la recepción. Todo queda en bitácora.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setShowReport(true)} leftIcon={<FileDown className="w-4 h-4" />}>
             Reporte PDF
           </Button>
-          {canManage && (
+          {isAdmin && (
             <>
               <Button variant="outline" onClick={openFormInfo}>
                 📱 Formulario Google (antiguo)
@@ -960,11 +1139,48 @@ export default function TallerPage() {
         </div>
       )}
 
-      {canManage && (
+      {(canBodega || canTaller) && (
         <Card variant="bordered">
-          <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center gap-2">
-            <span className="h-7 w-7 rounded-full bg-orange-600 text-white text-sm font-bold flex items-center justify-center">+</span>
-            <h2 className="font-semibold text-gray-900 dark:text-white">Registrar entrada a taller</h2>
+          <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="h-7 w-7 rounded-full bg-orange-600 text-white text-sm font-bold flex items-center justify-center">+</span>
+              <div>
+                <h2 className="font-semibold text-gray-900 dark:text-white">
+                  {isEnvioFlow ? "Enviar equipo a taller (Bodega → Taller)" : "Recibir / registrar equipo en taller"}
+                </h2>
+                <p className="text-xs text-gray-500">
+                  {isEnvioFlow
+                    ? "Fátima/bodega registra lo que sale de bodega hacia taller. Queda pendiente de recepción por José."
+                    : "José/taller recibe o registra el equipo con diagnóstico, reparación, repuesto y fotos."}
+                </p>
+              </div>
+            </div>
+            {showFlowTabs && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIntakeFlow("envio")}
+                  className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition-colors ${
+                    isEnvioFlow
+                      ? "border-sky-500 bg-sky-50 text-sky-800 dark:bg-sky-900/30 dark:text-sky-200"
+                      : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                  }`}
+                >
+                  1) Enviar desde bodega
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIntakeFlow("entrada")}
+                  className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition-colors ${
+                    !isEnvioFlow
+                      ? "border-orange-500 bg-orange-50 text-orange-800 dark:bg-orange-900/30 dark:text-orange-200"
+                      : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                  }`}
+                >
+                  2) Recibir / registrar en taller
+                </button>
+              </div>
+            )}
           </div>
           <div className="p-4 sm:p-5 space-y-5">
             {/* 1. Buscar ítem */}
@@ -1108,7 +1324,7 @@ export default function TallerPage() {
                           </button>
                           <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">unidades a taller</span>
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className={`grid gap-3 ${isEnvioFlow ? "" : "sm:grid-cols-2"}`}>
                           <div>
                             <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                               ¿Por qué se fue a taller? (problema reportado) *
@@ -1122,36 +1338,40 @@ export default function TallerPage() {
                               className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
                             />
                           </div>
-                          <div>
-                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                              Diagnóstico inicial (opcional)
-                            </label>
-                            <textarea
-                              value={line.diagnostic}
-                              onChange={(e) => updateLine(inv.id, { diagnostic: e.target.value })}
-                              placeholder="Ej: fuente quemada, integrado dañado, falta ventilador…"
-                              rows={2}
-                              maxLength={1000}
-                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
-                            />
-                          </div>
+                          {!isEnvioFlow && (
+                            <div>
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Diagnóstico inicial (opcional)
+                              </label>
+                              <textarea
+                                value={line.diagnostic}
+                                onChange={(e) => updateLine(inv.id, { diagnostic: e.target.value })}
+                                placeholder="Ej: fuente quemada, integrado dañado, falta ventilador…"
+                                rows={2}
+                                maxLength={1000}
+                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                              />
+                            </div>
+                          )}
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                              Estado al ingresar
-                            </label>
-                            <select
-                              value={line.status}
-                              onChange={(e) => updateLine(inv.id, { status: e.target.value })}
-                              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
-                            >
-                              <option value="EN_REVISION">En revisión (hay que revisarlo)</option>
-                              <option value="EN_REPARACION">En reparación (ya se está reparando)</option>
-                              <option value="REPARADO">Reparado (listo para entregar a bodega)</option>
-                            </select>
-                          </div>
+                        <div className={`grid gap-3 ${isEnvioFlow ? "" : "sm:grid-cols-2"}`}>
+                          {!isEnvioFlow && (
+                            <div>
+                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Estado al ingresar
+                              </label>
+                              <select
+                                value={line.status}
+                                onChange={(e) => updateLine(inv.id, { status: e.target.value })}
+                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                              >
+                                <option value="EN_REVISION">En revisión (hay que revisarlo)</option>
+                                <option value="EN_REPARACION">En reparación (ya se está reparando)</option>
+                                <option value="REPARADO">Reparado (listo para entregar a bodega)</option>
+                              </select>
+                            </div>
+                          )}
                           <div>
                             <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                               Observaciones (opcional)
@@ -1159,68 +1379,72 @@ export default function TallerPage() {
                             <input
                               value={line.notes}
                               onChange={(e) => updateLine(inv.id, { notes: e.target.value })}
-                              placeholder="Ej: entregado por…, accesorios, estado físico…"
+                              placeholder={isEnvioFlow ? "Ej: entregado por Fátima, accesorios, estado físico…" : "Ej: entregado por…, accesorios, estado físico…"}
                               maxLength={1000}
                               className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
                             />
                           </div>
                         </div>
 
-                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                          <input
-                            type="checkbox"
-                            checked={line.needsPart}
-                            onChange={(e) =>
-                              updateLine(inv.id, {
-                                needsPart: e.target.checked,
-                                partStatus: e.target.checked ? (line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE") : "NO_REQUIERE",
-                              })
-                            }
-                            className="h-4 w-4"
-                          />
-                          🧩 Necesita repuesto para repararse
-                        </label>
+                        {!isEnvioFlow && (
+                          <>
+                            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={line.needsPart}
+                                onChange={(e) =>
+                                  updateLine(inv.id, {
+                                    needsPart: e.target.checked,
+                                    partStatus: e.target.checked ? (line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE") : "NO_REQUIERE",
+                                  })
+                                }
+                                className="h-4 w-4"
+                              />
+                              🧩 Necesita repuesto para repararse
+                            </label>
 
-                        {line.needsPart && (
-                          <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-red-200 dark:border-red-800 bg-white/70 dark:bg-gray-900/30 p-3">
-                            <div>
-                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                Repuesto a comprar *
-                              </label>
-                              <input
-                                value={line.partName}
-                                onChange={(e) => updateLine(inv.id, { partName: e.target.value })}
-                                placeholder="Ej: fuente 24V, módulo LED, ventilador, potenciómetro…"
-                                maxLength={200}
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                Estado del repuesto
-                              </label>
-                              <select
-                                value={line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE"}
-                                onChange={(e) => updateLine(inv.id, { partStatus: e.target.value })}
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
-                              >
-                                <option value="PENDIENTE">Pendiente de comprar</option>
-                                <option value="COMPRADO">Comprado / en camino</option>
-                              </select>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                Notas del repuesto (proveedor, costo, enlace, dónde conseguirlo)
-                              </label>
-                              <input
-                                value={line.partNotes}
-                                onChange={(e) => updateLine(inv.id, { partNotes: e.target.value })}
-                                placeholder="Ej: proveedor X, Q150, pedir por encargo…"
-                                maxLength={1000}
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
-                              />
-                            </div>
-                          </div>
+                            {line.needsPart && (
+                              <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-red-200 dark:border-red-800 bg-white/70 dark:bg-gray-900/30 p-3">
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Repuesto a comprar *
+                                  </label>
+                                  <input
+                                    value={line.partName}
+                                    onChange={(e) => updateLine(inv.id, { partName: e.target.value })}
+                                    placeholder="Ej: fuente 24V, módulo LED, ventilador, potenciómetro…"
+                                    maxLength={200}
+                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Estado del repuesto
+                                  </label>
+                                  <select
+                                    value={line.partStatus === "COMPRADO" ? "COMPRADO" : "PENDIENTE"}
+                                    onChange={(e) => updateLine(inv.id, { partStatus: e.target.value })}
+                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                                  >
+                                    <option value="PENDIENTE">Pendiente de comprar</option>
+                                    <option value="COMPRADO">Comprado / en camino</option>
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Notas del repuesto (proveedor, costo, enlace, dónde conseguirlo)
+                                  </label>
+                                  <input
+                                    value={line.partNotes}
+                                    onChange={(e) => updateLine(inv.id, { partNotes: e.target.value })}
+                                    placeholder="Ej: proveedor X, Q150, pedir por encargo…"
+                                    maxLength={1000}
+                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </>
                         )}
 
                         <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white/70 dark:bg-gray-900/30 p-3">
@@ -1268,12 +1492,14 @@ export default function TallerPage() {
             <section className="space-y-3">
               <div className="flex items-center gap-2">
                 <span className="h-6 w-6 rounded-full bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-xs font-bold flex items-center justify-center">3</span>
-                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">Fecha de recepción, técnico y fotos</span>
+                <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                  {isEnvioFlow ? "Fecha de envío, técnico y fotos" : "Fecha de recepción, técnico y fotos"}
+                </span>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Fecha de recepción en taller
+                    {isEnvioFlow ? "Fecha de envío a taller" : "Fecha de recepción en taller"}
                   </label>
                   <input
                     type="date"
@@ -1284,18 +1510,27 @@ export default function TallerPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Técnico asignado</label>
-                  <select
-                    value={assignedToId || jose?.id || ""}
-                    onChange={(e) => setAssignedToId(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white"
-                  >
-                    <option value="">Sin asignar</option>
-                    {users.map((u: any) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </select>
+                  {showTechSelect ? (
+                    <select
+                      value={assignedToId || defaultTech?.id || ""}
+                      onChange={(e) => setAssignedToId(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white"
+                    >
+                      {technicians.map((u: any) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 px-3 py-3 text-base text-gray-900 dark:text-white">
+                      👨‍🔧 {techName}
+                      <span className="block text-xs text-gray-500">Encargado de taller</span>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Solo se muestran técnicos con cargo &quot;Taller&quot; en Personal.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fotos generales (opcional)</label>
@@ -1336,14 +1571,19 @@ export default function TallerPage() {
               leftIcon={<Wrench className="h-5 w-5" />}
             >
               {saving
-                ? "Registrando…"
-                : cart.length > 0
-                  ? `Registrar ${cart.length} ítem(s) en taller y descontar inventario`
-                  : "Registrar en taller y descontar inventario"}
+                ? "Guardando…"
+                : isEnvioFlow
+                  ? cart.length > 0
+                    ? `Enviar ${cart.length} ítem(s) a taller (salen de disponible)`
+                    : "Enviar a taller"
+                  : cart.length > 0
+                    ? `Recibir ${cart.length} ítem(s) en taller y descontar inventario`
+                    : "Recibir en taller y descontar inventario"}
             </Button>
             <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-              Las unidades pasan de disponible a “en taller” (no disponibles para cuadros). Se guarda fecha de recepción, problema,
-              diagnóstico, repuesto, fotos y observaciones en la bitácora con tu usuario.
+              {isEnvioFlow
+                ? "Las unidades salen de disponible y quedan pendientes de recepción por José (taller). Queda registrado en la bitácora quién envió, cuándo y por qué."
+                : "Las unidades pasan de disponible a “en taller” (no disponibles para cuadros). Se guarda fecha de recepción, problema, diagnóstico, repuesto, fotos y observaciones en la bitácora con tu usuario."}
             </p>
           </div>
         </Card>
@@ -1356,21 +1596,21 @@ export default function TallerPage() {
           <p className="text-2xl font-bold">{openItems.length}</p>
         </Card>
         <Card className="p-3">
-          <p className="text-xs text-gray-500">En revisión</p>
-          <p className="text-2xl font-bold text-yellow-600">
-            {openItems.filter((i: any) => i.status === "EN_REVISION" || i.status === "PENDIENTE").length}
+          <p className="text-xs text-gray-500">Por recibir en taller</p>
+          <p className="text-2xl font-bold text-sky-600">
+            {openItems.filter((i: any) => i.status === "PENDIENTE").length}
           </p>
         </Card>
         <Card className="p-3">
-          <p className="text-xs text-gray-500">En reparación</p>
+          <p className="text-xs text-gray-500">En revisión / reparación</p>
           <p className="text-2xl font-bold text-orange-600">
-            {openItems.filter((i: any) => i.status === "EN_REPARACION").length}
+            {openItems.filter((i: any) => i.status === "EN_REVISION" || i.status === "EN_REPARACION").length}
           </p>
         </Card>
         <Card className="p-3">
-          <p className="text-xs text-gray-500">Reparados (listos)</p>
+          <p className="text-xs text-gray-500">Reparados / por recibir bodega</p>
           <p className="text-2xl font-bold text-emerald-600">
-            {openItems.filter((i: any) => i.status === "REPARADO").length}
+            {openItems.filter((i: any) => i.status === "REPARADO" || i.status === "POR_RECIBIR_BODEGA").length}
           </p>
         </Card>
         <Card className="p-3">
@@ -1409,11 +1649,13 @@ export default function TallerPage() {
               className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
             >
               <option value="TODOS">Todos los estados</option>
+              <option value="PENDIENTE">📦 Por recibir en taller</option>
               <option value="REPUESTOS">🧩 Solo falta repuesto</option>
               <option value="EN_REVISION">En revisión</option>
               <option value="EN_REPARACION">En reparación</option>
-              <option value="REPARADO">Reparado (listo)</option>
+              <option value="REPARADO">Reparado (listo para bodega)</option>
               <option value="NO_REPARADO">No reparado</option>
+              <option value="POR_RECIBIR_BODEGA">✅ Entregado a bodega · por recibir</option>
               <option value="POR_DESCARTAR">Por descartar</option>
             </select>
           </div>
@@ -1423,7 +1665,7 @@ export default function TallerPage() {
           {filteredOpen.length === 0 && (
             <p className="text-center text-gray-400 py-8">
               {openItems.length === 0
-                ? "No hay ítems en taller. Registra una entrada arriba cuando José reciba equipo."
+                ? "No hay ítems en taller. Bodega (Fátima) puede enviar equipo y José recibirlo arriba."
                 : "No hay tickets que coincidan con el filtro."}
             </p>
           )}
@@ -1559,19 +1801,135 @@ export default function TallerPage() {
         )}
       </Modal>
 
-      {/* Modal devolución a bodega */}
-      <Modal isOpen={!!returnItem} onClose={() => setReturnItem(null)} title="Entregar a bodega">
+      {/* Modal recibir en taller (ticket enviado por bodega) */}
+      <Modal isOpen={!!receiveModal} onClose={() => setReceiveModal(null)} title="Recibir en taller">
+        {receiveModal && (
+          <div className="space-y-3 p-1">
+            <div className="rounded-lg bg-sky-50 border border-sky-200 px-3 py-2 text-sm">
+              <strong>{receiveModal.itemName}</strong> · Cant: {receiveModal.quantity}
+              <p className="text-xs text-gray-600 mt-1">Enviado por bodega (Fátima): {receiveModal.issue}</p>
+              <p className="text-xs text-gray-500 mt-0.5">Fecha de envío: {fmtDate(receiveModal.deliveredAt)}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Fecha de recepción en taller
+                </label>
+                <input
+                  type="date"
+                  value={receiveDate}
+                  onChange={(e) => setReceiveDate(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Estado al recibir
+                </label>
+                <select
+                  value={receiveStatus}
+                  onChange={(e) => setReceiveStatus(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                >
+                  <option value="EN_REVISION">En revisión (hay que revisarlo)</option>
+                  <option value="EN_REPARACION">En reparación (ya se está reparando)</option>
+                  <option value="REPARADO">Reparado (listo para bodega)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Diagnóstico inicial (opcional)
+              </label>
+              <textarea
+                value={receiveDiag}
+                onChange={(e) => setReceiveDiag(e.target.value)}
+                rows={2}
+                maxLength={1000}
+                placeholder="Ej: fuente quemada, cable roto, falta ventilador…"
+                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-base text-gray-900 dark:text-white"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+              <input
+                type="checkbox"
+                checked={receiveNeedsPart}
+                onChange={(e) => setReceiveNeedsPart(e.target.checked)}
+                className="h-4 w-4"
+              />
+              🧩 Necesita repuesto para repararse
+            </label>
+            {receiveNeedsPart && (
+              <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-900/10 p-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Repuesto a comprar *</label>
+                  <input
+                    value={receivePartName}
+                    onChange={(e) => setReceivePartName(e.target.value)}
+                    placeholder="Ej: fuente 24V, módulo LED, ventilador…"
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-base text-gray-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Estado del repuesto</label>
+                  <select
+                    value={receivePartStatus}
+                    onChange={(e) => setReceivePartStatus(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-base text-gray-900 dark:text-white"
+                  >
+                    <option value="PENDIENTE">Pendiente de comprar</option>
+                    <option value="COMPRADO">Comprado / en camino</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Notas del repuesto (proveedor, costo, enlace…)
+                  </label>
+                  <input
+                    value={receivePartNotes}
+                    onChange={(e) => setReceivePartNotes(e.target.value)}
+                    placeholder="Ej: proveedor X, Q150, pedir por encargo…"
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-base text-gray-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Comentario de recepción (opcional)
+              </label>
+              <textarea
+                value={receiveComment}
+                onChange={(e) => setReceiveComment(e.target.value)}
+                rows={2}
+                maxLength={1000}
+                placeholder="Ej: recibido completo, con cables y estuche…"
+                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-base text-gray-900 dark:text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setReceiveModal(null)}>Cancelar</Button>
+              <Button variant="primary" onClick={submitReceive} isLoading={saving}>
+                📥 Confirmar recepción en taller
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal recepción en bodega (Fátima confirma) */}
+      <Modal isOpen={!!returnItem} onClose={() => setReturnItem(null)} title="Recibir en bodega (Fátima)">
         <div className="space-y-3 p-1">
           <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm">
-            <strong>{returnItem?.itemName}</strong> · En taller:{" "}
+            <strong>{returnItem?.itemName}</strong> · Pendiente en taller:{" "}
             {Math.max(0, (returnItem?.quantity || 0) - (returnItem?.returnedQty || 0))} u
             <p className="text-xs text-gray-600 mt-1">
-              Las unidades entregadas pasan de “en taller” a disponible en bodega.
+              Al confirmar, las unidades entregadas por José pasan de “en taller” a disponible en bodega.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Cantidad a entregar"
+              label="Cantidad recibida"
               type="number"
               min="1"
               max={Math.max(1, (returnItem?.quantity || 0) - (returnItem?.returnedQty || 0))}
@@ -1616,13 +1974,13 @@ export default function TallerPage() {
             )}
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Comentario de entrega (opcional)</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Comentario de recepción (opcional)</label>
             <textarea
               value={returnNotes}
               onChange={(e) => setReturnNotes(e.target.value)}
               rows={2}
               className="w-full rounded-lg border px-3 py-2 text-sm"
-              placeholder="Qué se reparó, pruebas realizadas, estado en que se entrega…"
+              placeholder="Estado en que se recibe, observaciones para taller…"
             />
           </div>
           <div>
@@ -1648,7 +2006,7 @@ export default function TallerPage() {
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setReturnItem(null)}>Cancelar</Button>
             <Button onClick={confirmReturn} isLoading={saving}>
-              <PackageCheck className="w-4 h-4 mr-1" /> Entregar a bodega
+              <PackageCheck className="w-4 h-4 mr-1" /> Confirmar recepción en bodega
             </Button>
           </div>
         </div>

@@ -19,6 +19,7 @@ import {
   CheckSquare,
   AlertTriangle,
   RefreshCw,
+  Download,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { format } from "date-fns";
@@ -104,6 +105,17 @@ const actionLabels: Record<string, { label: string; color: string; bg: string }>
   WHATSAPP_AI_REPLY: { label: "LUNA WhatsApp", color: "text-violet-400", bg: "bg-violet-500/10" },
   END_OF_DAY_ALERT: { label: "Alerta fin de día", color: "text-amber-400", bg: "bg-amber-500/10" },
   DAILY_ACCESS_CHECK: { label: "Chequeo accesos", color: "text-orange-400", bg: "bg-orange-500/10" },
+  CREAR_INVENTARIO: { label: "Crear ítem de inventario", color: "text-teal-400", bg: "bg-teal-500/10" },
+  INGRESO_INVENTARIO: { label: "Ingreso de inventario", color: "text-emerald-400", bg: "bg-emerald-500/10" },
+  PERDIDA_INVENTARIO: { label: "Pérdida de inventario", color: "text-red-400", bg: "bg-red-500/10" },
+  REINICIO_TALLER: { label: "Reinicio / limpieza de taller", color: "text-amber-400", bg: "bg-amber-500/10" },
+  ENVIO_TALLER: { label: "Envío a taller (bodega)", color: "text-sky-400", bg: "bg-sky-500/10" },
+  RECEPCION_TALLER: { label: "Recepción en taller (José)", color: "text-orange-400", bg: "bg-orange-500/10" },
+  ENTREGA_BODEGA: { label: "Entrega a bodega (taller)", color: "text-teal-400", bg: "bg-teal-500/10" },
+  RECEPCION_BODEGA: { label: "Recepción en bodega (Fátima)", color: "text-blue-400", bg: "bg-blue-500/10" },
+  TALLER_REPARADO: { label: "Equipo reparado", color: "text-emerald-400", bg: "bg-emerald-500/10" },
+  TALLER_NO_REPARADO: { label: "Equipo no reparado", color: "text-amber-400", bg: "bg-amber-500/10" },
+  TALLER_DESCARTE: { label: "Equipo dado de baja en taller", color: "text-red-400", bg: "bg-red-500/10" },
 };
 
 function getActionStyle(action: string) {
@@ -163,9 +175,9 @@ export default function BitacoraPage() {
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Bitácora</h1>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Bitácora general</h1>
         <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
-          Registro de actividades del equipo
+          Registro cronológico de las actividades del sistema: inventario, taller, pérdidas, ingresos, usuarios y más.
         </p>
       </div>
 
@@ -201,11 +213,11 @@ function GeneralTab({ token }: { token: string | null }) {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [searchAction, setSearchAction] = useState("");
-  const [resourceFilter, setResourceFilter] = useState("");
   const [userFilter, setUserFilter] = useState("");
   const [users, setUsers] = useState<any[]>([]);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const limit = 20;
 
   const fetchData = useCallback(async () => {
@@ -216,13 +228,12 @@ function GeneralTab({ token }: { token: string | null }) {
       const params = new URLSearchParams();
       params.set("page", page.toString());
       params.set("limit", limit.toString());
-      if (searchAction) params.set("action", searchAction);
-      if (resourceFilter) params.set("resource", resourceFilter);
+      if (searchAction.trim()) params.set("search", searchAction.trim());
       if (userFilter) params.set("userId", userFilter);
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (dateTo) params.set("dateTo", dateTo);
 
-      const res = await fetch(`/api/bitacora?${params}`, {
+      const res = await fetch(`/api/activity?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Error al cargar");
@@ -237,7 +248,7 @@ function GeneralTab({ token }: { token: string | null }) {
     } finally {
       setLoading(false);
     }
-  }, [token, page, searchAction, resourceFilter, userFilter, dateFrom, dateTo]);
+  }, [token, page, searchAction, userFilter, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchData();
@@ -254,6 +265,39 @@ function GeneralTab({ token }: { token: string | null }) {
   function handleSearch() {
     setPage(1);
     fetchData();
+  }
+
+  async function downloadReport() {
+    if (!token || downloading) return;
+    setDownloading(true);
+    try {
+      const params = new URLSearchParams({ format: "pdf" });
+      if (searchAction.trim()) params.set("search", searchAction.trim());
+      if (userFilter) params.set("userId", userFilter);
+      if (dateFrom) params.set("dateFrom", dateFrom);
+      if (dateTo) params.set("dateTo", dateTo);
+      const res = await fetch(`/api/activity/report?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        throw new Error(json?.error || "No se pudo generar el reporte");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `bitacora-general-${dateFrom || "inicio"}-a-${dateTo || new Date().toISOString().slice(0, 10)}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Reporte PDF descargado");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo generar el reporte");
+    } finally {
+      setDownloading(false);
+    }
   }
 
   if (loading && activities.length === 0) {
@@ -279,17 +323,11 @@ function GeneralTab({ token }: { token: string | null }) {
             ))}
           </select>
           <Input
-            placeholder="Filtrar por acción..."
+            placeholder="Buscar: usuario, acción, recurso o detalle…"
             value={searchAction}
             onChange={(e) => setSearchAction(e.target.value)}
             leftIcon={<Search className="h-4 w-4" />}
-            className="flex-1"
-          />
-          <Input
-            placeholder="Filtrar por recurso..."
-            value={resourceFilter}
-            onChange={(e) => setResourceFilter(e.target.value)}
-            className="flex-1"
+            className="flex-1 min-w-[200px]"
           />
           <Input
             type="date"
@@ -310,6 +348,15 @@ function GeneralTab({ token }: { token: string | null }) {
             leftIcon={<Filter className="h-4 w-4" />}
           >
             Filtrar
+          </Button>
+          <Button
+            variant="outline"
+            size="md"
+            onClick={downloadReport}
+            isLoading={downloading}
+            leftIcon={<Download className="h-4 w-4" />}
+          >
+            Reporte PDF
           </Button>
         </div>
       </Card>

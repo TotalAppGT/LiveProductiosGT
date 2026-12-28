@@ -10,28 +10,31 @@ export const runtime = "nodejs";
 const nf = (n: number) => (Number(n) || 0).toLocaleString("es-GT");
 
 const STATUS_LABELS: Record<string, string> = {
-  PENDIENTE: "Pendiente",
+  PENDIENTE: "Por recibir en taller",
   EN_REVISION: "En revisión",
   EN_REPARACION: "En reparación",
   REPARADO: "Reparado (listo para bodega)",
   NO_REPARADO: "No reparado",
   POR_DESCARTAR: "Por descartar",
+  POR_RECIBIR_BODEGA: "Entregado a bodega · por recibir",
   DESCARTADO: "Descartado / baja",
-  DEVUELTO_A_BODEGA: "Devuelto a bodega",
+  DEVUELTO_A_BODEGA: "Recibido en bodega",
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  PENDIENTE: "#475569",
+  PENDIENTE: "#0369a1",
   EN_REVISION: "#b45309",
   EN_REPARACION: "#c2410c",
   REPARADO: "#047857",
   NO_REPARADO: "#92400e",
   POR_DESCARTAR: "#b91c1c",
+  POR_RECIBIR_BODEGA: "#0f766e",
   DESCARTADO: "#991b1b",
   DEVUELTO_A_BODEGA: "#1d4ed8",
 };
 
 const ACTION_LABELS: Record<string, string> = {
+  ENVIO_TALLER: "Envío a taller (bodega)",
   RECEPCION_TALLER: "Recepción en taller",
   REPARACION_INICIO: "Inicio de reparación",
   REPARACION: "Reparación",
@@ -41,7 +44,9 @@ const ACTION_LABELS: Record<string, string> = {
   NO_REPARADO: "No reparado",
   SOLICITUD_DESCARTE: "Solicitud de descarte",
   DESCARTE: "Descarte / baja",
-  DEVUELTO_A_BODEGA: "Entrega a bodega",
+  ENTREGA_BODEGA: "Entrega a bodega (taller)",
+  RECEPCION_BODEGA: "Recepción en bodega (Fátima)",
+  DEVUELTO_A_BODEGA: "Recibido en bodega",
   ACTUALIZACION_FORMULARIO: "Actualización (formulario)",
 };
 

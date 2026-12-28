@@ -4,21 +4,40 @@ import { authenticateRequest } from "@/lib/auth";
 import { notifyApprovers } from "@/lib/approvals";
 import { logBitacora } from "@/lib/bitacora";
 import { DEFAULT_WAREHOUSE } from "@/lib/inventory";
-import { canManageInventory } from "@/lib/inventory-access";
+import {
+  canManageWorkshop,
+  isAdminRole,
+  isWarehouseLead,
+} from "@/lib/inventory-access";
 import { returnWorkshopToBodega } from "@/lib/workshop-return";
 
-const OPEN_FOR_CANCEL = ["PENDIENTE", "EN_REVISION", "EN_REPARACION", "REPARADO", "NO_REPARADO", "POR_DESCARTAR"];
+const OPEN_FOR_CANCEL = [
+  "PENDIENTE",
+  "EN_REVISION",
+  "EN_REPARACION",
+  "REPARADO",
+  "NO_REPARADO",
+  "POR_DESCARTAR",
+  "POR_RECIBIR_BODEGA",
+];
 
 const STATUS_LOG_LABELS: Record<string, string> = {
-  PENDIENTE: "Pendiente",
+  PENDIENTE: "Pendiente de recepción en taller",
   EN_REVISION: "En revisión",
   EN_REPARACION: "En reparación",
   REPARADO: "Reparado",
   NO_REPARADO: "No reparado",
   POR_DESCARTAR: "Por descartar",
+  POR_RECIBIR_BODEGA: "Entregado a bodega (pendiente recepción)",
   DESCARTADO: "Descartado",
   DEVUELTO_A_BODEGA: "Devuelto a bodega",
 };
+
+async function logWorkshopActivity(userId: string, action: string, workshopItemId: string, details: string) {
+  await prisma.activity
+    .create({ data: { userId, action, resource: "WORKSHOP", resourceId: workshopItemId, details } })
+    .catch(() => {});
+}
 
 async function addWorkshopLogs(
   workshopItemId: string,
@@ -42,6 +61,17 @@ async function addWorkshopLogs(
   }
 }
 
+function parseDate(value: unknown): Date | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const d = new Date(`${text}T12:00:00.000-06:00`);
+    if (Number.isFinite(d.getTime())) return d;
+  }
+  const d = new Date(text);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -57,12 +87,15 @@ export async function PUT(
     if (!actor || !actor.active) {
       return NextResponse.json({ success: false, error: "Usuario no encontrado o inactivo" }, { status: 403 });
     }
-    const manager = canManageInventory(actor);
+    const canTaller = canManageWorkshop(actor);
+    const canBodega = isWarehouseLead(actor);
+    const isAdminUser = isAdminRole(actor.role);
 
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const {
       status,
+      initialStatus,
       diagnostic,
       assignedToId,
       notes,
@@ -77,6 +110,7 @@ export async function PUT(
       returnQty,
       inventoryItemId,
       comment,
+      receivedAt,
     } = body;
 
     const current = await prisma.workshopItem.findUnique({
@@ -88,16 +122,197 @@ export async function PUT(
     const data: Record<string, unknown> = {};
     const logs: { action: string; comment?: string | null; quantity?: number; status?: string | null }[] = [];
 
-    if (diagnostic !== undefined) data.diagnostic = diagnostic;
-    if (assignedToId !== undefined) data.assignedToId = assignedToId || null;
-    if (notes !== undefined) data.notes = notes;
-    if (Array.isArray(deliveryPhotos)) data.deliveryPhotos = deliveryPhotos;
-    if (needsPart !== undefined) data.needsPart = !!needsPart;
-    if (partName !== undefined) data.partName = partName || null;
-    if (partStatus !== undefined) {
-      data.partStatus = ["NO_REQUIERE", "PENDIENTE", "COMPRADO"].includes(partStatus) ? partStatus : "PENDIENTE";
+    const cleanComment = String(comment ?? "").trim().slice(0, 1000);
+
+    // ---- RECIBIR EN TALLER (José recibe lo que envió bodega) ----
+    if (status === "RECIBIR_TALLER") {
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede recibir en taller" }, { status: 403 });
+      }
+      if (current.status !== "PENDIENTE") {
+        return NextResponse.json({ success: false, error: "Este ticket no está pendiente de recepción en taller" }, { status: 400 });
+      }
+      const nextStatusRaw = String(initialStatus || "EN_REVISION").toUpperCase();
+      const nextStatus = ["EN_REVISION", "EN_REPARACION", "REPARADO"].includes(nextStatusRaw) ? nextStatusRaw : "EN_REVISION";
+      const when = parseDate(receivedAt) || new Date();
+      const diagText = diagnostic !== undefined ? String(diagnostic || "").trim().slice(0, 1000) : current.diagnostic || "";
+      const nextNeedsPart = needsPart !== undefined ? !!needsPart : current.needsPart;
+      const nextPartName = partName !== undefined ? String(partName || "").trim().slice(0, 200) : current.partName || "";
+      const nextPartStatus = nextNeedsPart
+        ? ["PENDIENTE", "COMPRADO"].includes(String(partStatus || "").toUpperCase())
+          ? String(partStatus).toUpperCase()
+          : "PENDIENTE"
+        : "NO_REQUIERE";
+      const nextPartNotes = needsPart !== undefined ? String(partNotes || "").trim().slice(0, 1000) : current.partNotes || "";
+
+      const updated = await prisma.workshopItem.update({
+        where: { id },
+        data: {
+          status: nextStatus,
+          diagnostic: diagText || null,
+          needsPart: nextNeedsPart,
+          partName: nextNeedsPart ? nextPartName || null : null,
+          partStatus: nextPartStatus as never,
+          partNotes: nextNeedsPart ? nextPartNotes || null : null,
+          receivedById: actor.id,
+          receptionAt: when,
+          notes: notes !== undefined ? String(notes || "").trim().slice(0, 1000) || null : current.notes,
+        },
+      });
+      await addWorkshopLogs(id, actor.id, [
+        {
+          action: "RECEPCION_TALLER",
+          comment: [
+            `Recibido en taller por ${actor.name}: ${current.issue}`,
+            diagText ? `Diagnóstico inicial: ${diagText}` : "",
+            nextNeedsPart
+              ? `Repuesto: ${nextPartName || "por definir"} (${nextPartStatus === "COMPRADO" ? "comprado / en camino" : "pendiente de comprar"})${nextPartNotes ? ` · ${nextPartNotes}` : ""}`
+              : "",
+            cleanComment,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          quantity: current.quantity,
+          status: nextStatus,
+        },
+      ]);
+      await logBitacora({
+        type: "RECEPCION_TALLER",
+        itemName: current.itemName,
+        quantity: current.quantity,
+        inventoryItemId: current.inventoryItemId,
+        workshopItemId: current.id,
+        userId: actor.id,
+        fromWarehouse: "Bodega",
+        toWarehouse: "Taller",
+        notes: `Recibido en taller por ${actor.name}${diagText ? ` · Diagnóstico inicial: ${diagText}` : ""}${
+          nextNeedsPart ? ` · Repuesto: ${nextPartName || "por definir"} (${nextPartStatus})` : ""
+        }${cleanComment ? ` · ${cleanComment}` : ""}`,
+        toStatus: nextStatus,
+      }).catch(() => {});
+      await logWorkshopActivity(
+        actor.id,
+        "RECEPCION_TALLER",
+        id,
+        `Recibió en taller: ${current.quantity} × ${current.itemName}${diagText ? ` · Diagnóstico: ${diagText}` : ""}${
+          nextNeedsPart ? ` · Repuesto: ${nextPartName || "por definir"} (${nextPartStatus})` : ""
+        }`
+      );
+      return NextResponse.json({
+        success: true,
+        data: updated,
+        message: `Recibido en taller (${STATUS_LOG_LABELS[nextStatus] || nextStatus}).`,
+      });
     }
-    if (partNotes !== undefined) data.partNotes = partNotes || null;
+
+    // ---- ENTREGAR A BODEGA (José entrega; queda pendiente de recepción de Fátima) ----
+    if (status === "ENVIADO_A_BODEGA") {
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede entregar a bodega" }, { status: 403 });
+      }
+      if (!["REPARADO", "NO_REPARADO"].includes(current.status)) {
+        return NextResponse.json({ success: false, error: "Primero marca el equipo como reparado o no reparado" }, { status: 400 });
+      }
+      data.status = "POR_RECIBIR_BODEGA";
+      if (notes !== undefined) data.notes = String(notes || "").trim().slice(0, 1000) || null;
+      if (Array.isArray(receptionPhotos) && receptionPhotos.length) {
+        data.receptionPhotos = [...(current.receptionPhotos || []), ...receptionPhotos];
+      }
+      const updated = await prisma.workshopItem.update({ where: { id }, data });
+      await addWorkshopLogs(id, actor.id, [
+        {
+          action: "ENTREGA_BODEGA",
+          comment: `Entregado a bodega por ${actor.name}${cleanComment ? `: ${cleanComment}` : ""}. Pendiente de recepción por bodega (Fátima).`,
+          quantity: current.quantity,
+          status: "POR_RECIBIR_BODEGA",
+        },
+      ]);
+      await logBitacora({
+        type: "ENTREGA_BODEGA",
+        itemName: current.itemName,
+        quantity: Math.max(0, current.quantity - (current.returnedQty || 0)),
+        inventoryItemId: current.inventoryItemId,
+        workshopItemId: current.id,
+        userId: actor.id,
+        fromWarehouse: "Taller",
+        toWarehouse: current.warehouse || DEFAULT_WAREHOUSE,
+        notes: `Entregado a bodega por ${actor.name}${cleanComment ? ` · ${cleanComment}` : ""} · Pendiente de recepción en bodega`,
+        toStatus: "POR_RECIBIR_BODEGA",
+      }).catch(() => {});
+      await logWorkshopActivity(
+        actor.id,
+        "ENTREGA_BODEGA",
+        id,
+        `Entregó a bodega (pendiente recepción): ${current.quantity} × ${current.itemName}${cleanComment ? ` · ${cleanComment}` : ""}`
+      );
+      return NextResponse.json({
+        success: true,
+        data: updated,
+        message: "Entregado a bodega. Fátima debe confirmar la recepción para que vuelva a estar disponible.",
+      });
+    }
+
+    // ---- RECIBIR EN BODEGA (Fátima/admin confirma y recién ahí vuelve a disponible) ----
+    if (status === "RECIBIDO_BODEGA" || status === "DEVUELTO_A_BODEGA") {
+      if (!canBodega) {
+        return NextResponse.json(
+          { success: false, error: "Solo bodega (Fátima) o un admin puede confirmar la recepción en bodega" },
+          { status: 403 }
+        );
+      }
+      if (Object.keys(data).length > 0) {
+        await prisma.workshopItem.update({ where: { id }, data }).catch(() => {});
+      }
+      const result = await returnWorkshopToBodega({
+        workshopItemId: id,
+        qty: returnQty,
+        toWarehouse: toWarehouse || current.warehouse || current.inventoryItem?.warehouse || DEFAULT_WAREHOUSE,
+        userId: receivedById || actor.id,
+        notes: notes || cleanComment || undefined,
+        photos: Array.isArray(receptionPhotos) ? receptionPhotos : undefined,
+        inventoryItemId: inventoryItemId !== undefined ? inventoryItemId : undefined,
+      });
+      if (!result.ok) {
+        return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+      }
+      await logWorkshopActivity(
+        actor.id,
+        "RECEPCION_BODEGA",
+        id,
+        `Recibió en bodega: ${result.returnedQty} × ${current.itemName} · ${result.warehouse}` +
+          (result.full ? " · Recepción completa" : ` · Parcial (devuelto ${result.workshop.returnedQty}/${result.workshop.quantity})`)
+      );
+      const left = Math.max(0, result.workshop.quantity - result.workshop.returnedQty);
+      return NextResponse.json({
+        success: true,
+        data: result.workshop,
+        message: result.full
+          ? `Recibido en bodega (${result.returnedQty} u). El inventario vuelve a estar disponible.`
+          : `Recepción parcial en bodega: ${result.returnedQty} u. Quedan ${left} pendientes en taller.`,
+      });
+    }
+
+    // A partir de aquí solo el lado de taller (José/admin) modifica diagnóstico, repuesto o estados.
+    if (diagnostic !== undefined || needsPart !== undefined || partName !== undefined || partStatus !== undefined || partNotes !== undefined) {
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede editar diagnóstico y repuestos" }, { status: 403 });
+      }
+      if (diagnostic !== undefined) data.diagnostic = diagnostic;
+      if (assignedToId !== undefined) data.assignedToId = assignedToId || null;
+      if (Array.isArray(deliveryPhotos)) data.deliveryPhotos = deliveryPhotos;
+      if (needsPart !== undefined) data.needsPart = !!needsPart;
+      if (partName !== undefined) data.partName = partName || null;
+      if (partStatus !== undefined) {
+        data.partStatus = ["NO_REQUIERE", "PENDIENTE", "COMPRADO"].includes(partStatus) ? partStatus : "PENDIENTE";
+      }
+      if (partNotes !== undefined) data.partNotes = partNotes || null;
+    }
+    if (notes !== undefined && status === undefined) {
+      if (!canTaller && !canBodega) {
+        return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+      }
+      data.notes = String(notes || "").trim().slice(0, 1000) || null;
+    }
     if (inventoryItemId !== undefined) data.inventoryItemId = inventoryItemId || null;
 
     // Cambios de diagnóstico / repuesto → bitácora lineal.
@@ -126,166 +341,65 @@ export async function PUT(
       }
     }
 
-    const cleanComment = String(comment ?? "").trim().slice(0, 1000);
     if (cleanComment) {
+      if (!canTaller && !canBodega) {
+        return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+      }
       logs.push({ action: "COMENTARIO", comment: cleanComment, status: current.status });
-    }
-
-    // ---- DEVOLUCIÓN A BODEGA ----
-    if (status === "DEVUELTO_A_BODEGA") {
-      if (Object.keys(data).length > 0) {
-        await prisma.workshopItem.update({ where: { id }, data }).catch(() => {});
-      }
-      const result = await returnWorkshopToBodega({
-        workshopItemId: id,
-        qty: returnQty,
-        toWarehouse: toWarehouse || current.warehouse || current.inventoryItem?.warehouse || DEFAULT_WAREHOUSE,
-        userId: receivedById || actor.id,
-        notes: notes || cleanComment || undefined,
-        photos: Array.isArray(receptionPhotos) ? receptionPhotos : undefined,
-        inventoryItemId: inventoryItemId !== undefined ? inventoryItemId : undefined,
-      });
-      if (!result.ok) {
-        return NextResponse.json({ success: false, error: result.error }, { status: result.status });
-      }
-      const left = Math.max(0, result.workshop.quantity - result.workshop.returnedQty);
-      return NextResponse.json({
-        success: true,
-        data: result.workshop,
-        message: result.full
-          ? `Devuelto a bodega (${result.returnedQty} u).`
-          : `Devolución parcial: ${result.returnedQty} u. Quedan ${left} en taller.`,
-      });
     }
 
     // ---- REPARADO ----
     if (status === "REPARADO") {
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede marcar reparado" }, { status: 403 });
+      }
       if (Array.isArray(receptionPhotos)) {
         data.receptionPhotos = [...(current.receptionPhotos || []), ...receptionPhotos];
       }
       if (diagnostic !== undefined) data.diagnostic = diagnostic;
-      else if (!current.diagnostic) data.diagnostic = current.diagnostic;
       data.status = "REPARADO";
       data.completedAt = null;
 
-      if (!manager) {
-        const destino = toWarehouse || current.warehouse || DEFAULT_WAREHOUSE;
-        const req = await prisma.approvalRequest.create({
-          data: {
-            type: "REINTEGRO",
-            itemName: current.itemName,
-            quantity: current.quantity,
-            inventoryItemId: current.inventoryItemId,
-            workshopItemId: current.id,
-            fromWarehouse: "Taller",
-            toWarehouse: destino,
-            previousStatus: "EN_REPARACION",
-            reason: current.diagnostic || diagnostic || "Reparación completada",
-            notes: notes || cleanComment || null,
-            photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
-            requestedById: actor.id,
-          },
-        });
-        await notifyApprovers({
-          type: "REINTEGRO",
-          itemName: current.itemName,
-          quantity: current.quantity,
-          requestedByName: actor.name || "Usuario",
-          warehouse: destino,
-          notes: current.diagnostic || diagnostic || "Reparación completada",
-        });
-        await logBitacora({
-          type: "RECEPCION_TALLER",
-          itemName: current.itemName,
-          quantity: current.quantity,
-          inventoryItemId: current.inventoryItemId,
-          workshopItemId: current.id,
-          approvalRequestId: req.id,
-          userId: actor.id,
-          fromWarehouse: "Taller",
-          toWarehouse: destino,
-          notes: `Reparado - pendiente aprobación y recepción en ${destino}`,
-          photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
-          toStatus: "REPARADO",
-        });
-        logs.push({
-          action: "REPARACION",
-          comment: `Reparado${cleanComment ? `: ${cleanComment}` : ""} · Pendiente aprobación de reintegro a ${destino}`,
-          status: "REPARADO",
-        });
-      } else {
-        logs.push({
-          action: "REPARACION",
-          comment: `Reparado${cleanComment ? `: ${cleanComment}` : ""}${notes ? ` · ${notes}` : ""} · Listo para entregar a bodega`,
-          status: "REPARADO",
-        });
-        await logBitacora({
-          type: "RECEPCION_TALLER",
-          itemName: current.itemName,
-          quantity: current.quantity,
-          inventoryItemId: current.inventoryItemId,
-          workshopItemId: current.id,
-          userId: actor.id,
-          fromWarehouse: "Taller",
-          toWarehouse: current.warehouse || DEFAULT_WAREHOUSE,
-          notes: `Reparado por ${actor.name}${cleanComment ? ` · ${cleanComment}` : ""} · Pendiente entrega a bodega`,
-          photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
-          toStatus: "REPARADO",
-        });
-      }
+      logs.push({
+        action: "REPARACION",
+        comment: `Reparado${cleanComment ? `: ${cleanComment}` : ""}${notes ? ` · ${notes}` : ""} · Listo para entregar a bodega`,
+        status: "REPARADO",
+      });
+      await logBitacora({
+        type: "RECEPCION_TALLER",
+        itemName: current.itemName,
+        quantity: current.quantity,
+        inventoryItemId: current.inventoryItemId,
+        workshopItemId: current.id,
+        userId: actor.id,
+        fromWarehouse: "Taller",
+        toWarehouse: current.warehouse || DEFAULT_WAREHOUSE,
+        notes: `Reparado por ${actor.name}${cleanComment ? ` · ${cleanComment}` : ""} · Pendiente entrega a bodega`,
+        photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
+        toStatus: "REPARADO",
+      }).catch(() => {});
 
       const updated = await prisma.workshopItem.update({ where: { id }, data });
       await addWorkshopLogs(id, actor.id, logs);
+      await logWorkshopActivity(
+        actor.id,
+        "TALLER_REPARADO",
+        id,
+        `Marcó como reparado: ${current.quantity} × ${current.itemName}${cleanComment ? ` · ${cleanComment}` : ""}`
+      );
       return NextResponse.json({
         success: true,
         data: updated,
-        message: manager
-          ? "Marcado como reparado. Ahora puedes entregarlo a bodega."
-          : `Reparado. Solicitud enviada para reintegro a ${toWarehouse || DEFAULT_WAREHOUSE}.`,
+        message: "Marcado como reparado. Ahora entrégalo a bodega para que Fátima confirme la recepción.",
       });
     }
 
     // ---- DESCARTAR / BAJA ----
     if (status === "DESCARTADO") {
-      const reason = cleanComment || notes || diagnostic || current.diagnostic || "Descarte de taller";
-      if (!manager) {
-        data.status = "POR_DESCARTAR";
-        const req = await prisma.approvalRequest.create({
-          data: {
-            type: "DESCUENTO",
-            itemName: current.itemName,
-            quantity: current.quantity,
-            inventoryItemId: current.inventoryItemId,
-            workshopItemId: current.id,
-            previousStatus: current.status,
-            reason,
-            requestedById: actor.id,
-          },
-        });
-        await notifyApprovers({
-          type: "DESCUENTO",
-          itemName: current.itemName,
-          quantity: current.quantity,
-          requestedByName: actor.name || "Usuario",
-          notes: reason,
-        });
-        await logBitacora({
-          type: "APROBACION",
-          itemName: current.itemName,
-          quantity: current.quantity,
-          inventoryItemId: current.inventoryItemId,
-          workshopItemId: current.id,
-          approvalRequestId: req.id,
-          userId: actor.id,
-          notes: "Solicitud de descarte/baja",
-        });
-        logs.push({ action: "SOLICITUD_DESCARTE", comment: reason, status: "POR_DESCARTAR" });
-        const updated = await prisma.workshopItem.update({ where: { id }, data });
-        await addWorkshopLogs(id, actor.id, logs);
-        return NextResponse.json({ success: true, data: updated, message: "Solicitud de descarte enviada a aprobación." });
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede dar de baja" }, { status: 403 });
       }
-
-      // Descarte directo: pasa de "en taller" (repairQty) a perdido (lostQty).
+      const reason = cleanComment || notes || diagnostic || current.diagnostic || "Descarte de taller";
       const remaining = Math.max(0, current.quantity - (current.returnedQty || 0));
       const inv = current.inventoryItem;
       let moved = 0;
@@ -346,7 +460,7 @@ export async function PUT(
 
       logs.push({
         action: "DESCARTE",
-        comment: `Dado de baja: ${reason}${moved ? ` · Inventario: ${moved} u pasan a perdidas` : ""}`,
+        comment: `Dado de baja: ${reason}${moved ? ` · Inventario: ${moved} u pasan a pérdidas` : ""}`,
         quantity: moved,
         status: "DESCARTADO",
       });
@@ -364,6 +478,12 @@ export async function PUT(
         toStatus: "DESCARTADO",
       }).catch(() => {});
 
+      await logWorkshopActivity(
+        actor.id,
+        "TALLER_DESCARTE",
+        id,
+        `Dio de baja en taller: ${moved || remaining} × ${current.itemName} · ${reason}`
+      );
       return NextResponse.json({
         success: true,
         data: updated,
@@ -375,6 +495,9 @@ export async function PUT(
 
     // ---- NO REPARADO ----
     if (status === "NO_REPARADO") {
+      if (!canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede marcar no reparado" }, { status: 403 });
+      }
       data.status = "NO_REPARADO";
       data.receptionAt = new Date();
       data.receivedById = receivedById || actor.id;
@@ -386,7 +509,7 @@ export async function PUT(
         .join(" | ");
       logs.push({
         action: "NO_REPARADO",
-        comment: `Marcado como no reparado${cleanComment ? `: ${cleanComment}` : ""}. Sigue en taller.`,
+        comment: `Marcado como no reparado${cleanComment ? `: ${cleanComment}` : ""}. Sigue en taller hasta entregarlo a bodega o darlo de baja.`,
         status: "NO_REPARADO",
       });
       const updated = await prisma.workshopItem.update({ where: { id }, data });
@@ -400,20 +523,32 @@ export async function PUT(
         userId: actor.id,
         fromWarehouse: "Taller",
         toWarehouse: "Taller",
-        notes: `Marcado como NO reparado${cleanComment ? `: ${cleanComment}` : ""}`,
+        notes: `Marcado como NO reparado por ${actor.name}${cleanComment ? `: ${cleanComment}` : ""}`,
         photos: Array.isArray(receptionPhotos) ? receptionPhotos : [],
         toStatus: "NO_REPARADO",
-      });
+      }).catch(() => {});
+      await logWorkshopActivity(
+        actor.id,
+        "TALLER_NO_REPARADO",
+        id,
+        `Marcó como no reparado: ${current.quantity} × ${current.itemName}${cleanComment ? ` · ${cleanComment}` : ""}`
+      );
       return NextResponse.json({
         success: true,
         data: updated,
-        message: "Marcado como no reparado. Sigue en taller hasta repararlo o darlo de baja.",
+        message: "Marcado como no reparado. Sigue en taller hasta entregarlo a bodega o darlo de baja.",
       });
     }
 
-    // ---- CAMBIO DE ESTADO SIMPLE (En revisión / En reparación / Pendiente) ----
+    // ---- CAMBIO DE ESTADO SIMPLE (En revisión / En reparación) ----
     if (status !== undefined) {
       const nextStatus = String(status);
+      if (["EN_REPARACION", "EN_REVISION", "PENDIENTE"].includes(nextStatus) && !canTaller) {
+        return NextResponse.json({ success: false, error: "Solo el técnico de taller (José) o un admin puede cambiar el estado de reparación" }, { status: 403 });
+      }
+      if (!["EN_REPARACION", "EN_REVISION", "PENDIENTE"].includes(nextStatus)) {
+        return NextResponse.json({ success: false, error: `Estado no permitido: ${nextStatus}` }, { status: 400 });
+      }
       data.status = nextStatus;
       if (nextStatus === "EN_REPARACION" || nextStatus === "EN_REVISION") {
         if (current.inventoryItemId && current.inventoryItem) {
@@ -458,7 +593,6 @@ export async function PUT(
     });
 
     if (status && status !== current.status) {
-      const actorName = actor.name || "Usuario";
       await logBitacora({
         type: status === "REPARADO" ? "RECEPCION_TALLER" : "AJUSTE",
         itemName: item.itemName,
@@ -466,7 +600,7 @@ export async function PUT(
         inventoryItemId: item.inventoryItemId,
         workshopItemId: item.id,
         userId: actor.id,
-        notes: `${actorName} cambió a "${STATUS_LOG_LABELS[status] || status}"${cleanComment ? ` · ${cleanComment}` : diagnostic ? ` · ${diagnostic}` : ""}`,
+        notes: `${actor.name || "Usuario"} cambió a "${STATUS_LOG_LABELS[status] || status}"${cleanComment ? ` · ${cleanComment}` : diagnostic ? ` · ${diagnostic}` : ""}`,
       }).catch(() => {});
     }
 
@@ -492,9 +626,9 @@ export async function DELETE(
     if (!actor || !actor.active) {
       return NextResponse.json({ success: false, error: "Usuario no encontrado o inactivo" }, { status: 403 });
     }
-    if (!canManageInventory(actor)) {
+    if (!isAdminRole(actor.role)) {
       return NextResponse.json(
-        { success: false, error: "Solo Dueño, Admin, Jefe o encargados de bodega/taller pueden cancelar tickets" },
+        { success: false, error: "Solo Dueño, Admin o Jefe pueden cancelar tickets de taller" },
         { status: 403 }
       );
     }
@@ -557,3 +691,5 @@ export async function DELETE(
     return NextResponse.json({ success: false, error: "Error interno" }, { status: 500 });
   }
 }
+
+

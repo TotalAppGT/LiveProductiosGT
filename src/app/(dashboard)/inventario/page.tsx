@@ -27,6 +27,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { formatDate, cn } from "@/lib/utils";
 import { WAREHOUSES, INVENTORY_SECTIONS } from "@/lib/inventory";
 import { compressImageFile } from "@/lib/image-client";
+import { isWarehouseLead } from "@/lib/inventory-access";
+import IngresoProductoModal from "@/components/inventory/IngresoProductoModal";
 import type { InventoryItem, ApiResponse, PaginatedResponse } from "@/types";
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -50,6 +52,8 @@ const LOCATION_LABELS: Record<string, string> = {
 
 export default function InventarioPage() {
   const { user, token } = useAuth();
+  const canIngreso = user ? isWarehouseLead({ role: user.role, position: user.position, name: user.name }) : false;
+  const [showIngreso, setShowIngreso] = useState(false);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -718,14 +722,25 @@ export default function InventarioPage() {
           <Button variant="outline" size="sm" onClick={downloadLossReport}>
             📕 Pérdidas
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => setShowAddModal(true)}
-          >
-            Agregar Ítem
-          </Button>
+          {canIngreso ? (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => setShowIngreso(true)}
+            >
+              Ingreso de producto
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => setShowAddModal(true)}
+            >
+              Agregar Ítem
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => setShowMoreTools((v) => !v)}>
             {showMoreTools ? "Ocultar herramientas" : "Más herramientas"}
           </Button>
@@ -734,6 +749,11 @@ export default function InventarioPage() {
 
       {showMoreTools && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-3">
+          {canIngreso && (
+            <Button variant="outline" size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setShowAddModal(true)}>
+              Formulario completo de ítem
+            </Button>
+          )}
           <Button variant="outline" size="sm" leftIcon={<Upload className="h-4 w-4" />} onClick={() => setShowImportModal(true)}>
             Importar Excel/CSV
           </Button>
@@ -1955,6 +1975,14 @@ export default function InventarioPage() {
         token={token || ""}
         item={editingItem}
         onSaved={fetchItems}
+      />
+
+      <IngresoProductoModal
+        isOpen={showIngreso}
+        onClose={() => setShowIngreso(false)}
+        onSaved={fetchItems}
+        items={items}
+        token={token}
       />
     </div>
   );
