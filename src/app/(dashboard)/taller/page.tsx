@@ -131,6 +131,35 @@ const COMMENT_MODAL_CONFIG: Record<CommentAction, { title: string; hint: string;
   },
 };
 
+function resolutionInfo(item: any): { label: string; tone: string } {
+  const tone = {
+    emerald: "bg-emerald-100 text-emerald-800",
+    teal: "bg-teal-100 text-teal-800",
+    amber: "bg-amber-100 text-amber-800",
+    red: "bg-red-100 text-red-700",
+    sky: "bg-sky-100 text-sky-800",
+    orange: "bg-orange-100 text-orange-800",
+  } as Record<string, string>;
+  switch (item.status) {
+    case "DEVUELTO_A_BODEGA":
+      return { label: "Sí · Reparado y recibido en bodega", tone: tone.emerald };
+    case "POR_RECIBIR_BODEGA":
+      return { label: "Sí · Reparado y entregado a bodega (esperando recepción de Fátima)", tone: tone.teal };
+    case "REPARADO":
+      return { label: "Sí · Reparado, listo para entregar a bodega", tone: tone.emerald };
+    case "NO_REPARADO":
+      return { label: "No · No se pudo reparar", tone: tone.amber };
+    case "DESCARTADO":
+      return { label: "No · Dado de baja", tone: tone.red };
+    case "POR_DESCARTAR":
+      return { label: "Pendiente de descarte / baja", tone: tone.red };
+    case "PENDIENTE":
+      return { label: "Aún no recibido en taller por José", tone: tone.sky };
+    default:
+      return { label: "En proceso · diagnóstico / reparación", tone: tone.orange };
+  }
+}
+
 function fmtDate(value?: string | null) {
   if (!value) return "—";
   return new Date(value).toLocaleDateString("es-GT", { day: "2-digit", month: "short", year: "numeric" });
@@ -243,6 +272,10 @@ export default function TallerPage() {
   // Comentario / cambio de estado con comentario
   const [commentModal, setCommentModal] = useState<{ item: any; action: CommentAction } | null>(null);
   const [commentText, setCommentText] = useState("");
+
+  // Detalle completo del equipo (al hacer clic en la tarjeta)
+  const [detailItemId, setDetailItemId] = useState<string | null>(null);
+  const detailItem = useMemo(() => items.find((i: any) => i.id === detailItemId) || null, [items, detailItemId]);
 
   // Recibir en taller (ticket enviado por bodega)
   const [receiveModal, setReceiveModal] = useState<any>(null);
@@ -887,8 +920,19 @@ export default function TallerPage() {
 
   function renderTicket(item: any, open: boolean) {
     const inv = item.inventoryItem;
+    const lastAdvance = [...(item.logs || [])]
+      .reverse()
+      .find((l: any) => ["COMENTARIO", "REPARACION", "DIAGNOSTICO", "RECEPCION_TALLER", "ENTREGA_BODEGA", "RECEPCION_BODEGA"].includes(l.action));
     return (
-      <Card key={item.id} className="p-4">
+      <Card
+        key={item.id}
+        className="p-4 cursor-pointer hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
+        onClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest("button, a, input, select, textarea, summary")) return;
+          setDetailItemId(item.id);
+        }}
+      >
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
@@ -914,7 +958,19 @@ export default function TallerPage() {
                 </span>
               )}
             </div>
-            <h3 className="font-semibold mt-2 text-lg break-words">{item.itemName}</h3>
+            <div className="flex items-start justify-between gap-2 mt-2">
+              <h3 className="font-semibold text-lg break-words">{item.itemName}</h3>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDetailItemId(item.id);
+                }}
+                className="shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-300"
+              >
+                🔍 Ver detalle
+              </button>
+            </div>
             <p className="text-xs text-gray-500">
               {inv?.section || "—"} · {item.warehouse || inv?.warehouse || "—"}
               {inv ? ` · Disponible: ${inv.quantity} · En taller: ${inv.repairQty} · Perdidos: ${inv.lostQty}` : " · Sin ítem de inventario vinculado"}
@@ -931,6 +987,13 @@ export default function TallerPage() {
             )}
             {item.partNotes && <p className="text-xs text-gray-500 mt-1 break-words">🧩 {item.partNotes}</p>}
             {item.notes && <p className="text-xs text-gray-500 mt-1 break-words">📝 {item.notes}</p>}
+            {lastAdvance && (
+              <p className="text-xs text-blue-700 dark:text-blue-300 mt-1 break-words">
+                🕒 Último avance ({fmtDateTime(lastAdvance.createdAt)} · {lastAdvance.user?.name || "—"}):{" "}
+                <strong>{ACTION_LABELS[lastAdvance.action] || lastAdvance.action}</strong>
+                {lastAdvance.comment ? ` — ${lastAdvance.comment}` : ""}
+              </p>
+            )}
             <p className="text-xs text-gray-400 mt-2">
               👤 Técnico: {item.assignedTo?.name || "Sin asignar"} · Entrega: {fmtDate(item.deliveredAt)} (
               {item.deliveredBy?.name || "—"})
@@ -1076,6 +1139,173 @@ export default function TallerPage() {
           )}
         </div>
       </Card>
+    );
+  }
+
+  function renderTicketDetail(item: any) {
+    const inv = item.inventoryItem;
+    const res = resolutionInfo(item);
+    const logs: any[] = item.logs || [];
+    const lastRepair =
+      [...logs].reverse().find((l: any) => l.action === "REPARACION") ||
+      [...logs].reverse().find((l: any) => l.action === "DIAGNOSTICO") ||
+      null;
+    const photos = [...(item.deliveryPhotos || []), ...(item.receptionPhotos || [])];
+
+    const infoCard = (title: string, children: any, extraClass = "") => (
+      <div className={`rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/40 p-3 ${extraClass}`}>
+        <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">{title}</p>
+        <div className="text-sm text-gray-800 dark:text-gray-200">{children}</div>
+      </div>
+    );
+
+    return (
+      <div className="space-y-4 p-1 max-h-[76vh] overflow-y-auto">
+        <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-900/10 p-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className={`px-2 py-0.5 rounded text-xs font-medium ${STATUS_COLORS[item.status] || "bg-gray-100"}`}>
+              {STATUS_LABELS[item.status] || item.status}
+            </span>
+            <span className={`px-2 py-0.5 rounded text-xs font-medium ${res.tone}`}>{res.label}</span>
+            <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded">{item.category}</span>
+            <span className="text-xs text-gray-500">Cant: {item.quantity}</span>
+            {item.needsPart && item.partStatus !== "COMPRADO" && (
+              <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">🧩 Falta repuesto</span>
+            )}
+            {item.needsPart && item.partStatus === "COMPRADO" && (
+              <span className="text-xs bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded">🧩 Repuesto comprado</span>
+            )}
+          </div>
+          <h3 className="mt-2 text-xl font-bold text-gray-900 dark:text-white break-words">{item.itemName}</h3>
+          <p className="text-xs text-gray-500 mt-1">
+            {inv?.section || "—"} · {item.warehouse || inv?.warehouse || "—"}
+            {inv ? ` · Disponible: ${inv.quantity} · En taller: ${inv.repairQty} · Perdidos: ${inv.lostQty}` : " · Sin ítem de inventario vinculado"}
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {infoCard(
+            "🔴 ¿Por qué se fue a taller? (problema reportado)",
+            <p className="whitespace-pre-wrap break-words">{item.issue || "—"}</p>
+          )}
+          {infoCard(
+            "🔍 Diagnóstico · qué encontró José",
+            item.diagnostic ? (
+              <p className="whitespace-pre-wrap break-words">{item.diagnostic}</p>
+            ) : (
+              <p className="text-gray-400">Sin diagnóstico registrado todavía.</p>
+            )
+          )}
+          {infoCard(
+            "🧩 Repuesto que necesita",
+            item.needsPart ? (
+              <div className="space-y-1">
+                <p className="break-words">
+                  <strong>{item.partName || "Por definir"}</strong> ·{" "}
+                  <span className={item.partStatus === "COMPRADO" ? "text-emerald-700 font-semibold" : "text-red-700 font-semibold"}>
+                    {item.partStatus === "COMPRADO" ? "Comprado / en camino" : "Pendiente de comprar"}
+                  </span>
+                </p>
+                {item.partNotes && <p className="text-xs text-gray-600 dark:text-gray-300 break-words whitespace-pre-wrap">{item.partNotes}</p>}
+              </div>
+            ) : (
+              <p className="text-gray-400">No necesita repuesto.</p>
+            )
+          )}
+          {infoCard(
+            "✅ ¿Se resolvió? · Reparación",
+            <div className="space-y-1">
+              <p><strong>{res.label}</strong></p>
+              {lastRepair ? (
+                <p className="text-xs text-gray-600 dark:text-gray-300 break-words whitespace-pre-wrap">
+                  Último registro ({fmtDateTime(lastRepair.createdAt)} · {lastRepair.user?.name || "—"}): {lastRepair.comment || ACTION_LABELS[lastRepair.action] || lastRepair.action}
+                </p>
+              ) : (
+                <p className="text-xs text-gray-400">Sin registro de reparación todavía.</p>
+              )}
+            </div>
+          )}
+          {infoCard(
+            "📝 Observaciones / comentarios de recepción",
+            item.notes ? (
+              <p className="whitespace-pre-wrap break-words">{item.notes}</p>
+            ) : (
+              <p className="text-gray-400">Sin observaciones.</p>
+            ),
+            "sm:col-span-2"
+          )}
+        </div>
+
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 grid gap-1.5 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2">
+          <p>👤 Técnico asignado: <strong className="text-gray-800 dark:text-gray-100">{item.assignedTo?.name || "Sin asignar"}</strong></p>
+          <p>📦 Enviado / entregado: {fmtDate(item.deliveredAt)} · {item.deliveredBy?.name || "—"}</p>
+          <p>📥 Recepción en taller: {item.receptionAt ? `${fmtDate(item.receptionAt)} · ${item.receivedBy?.name || "—"}` : "Pendiente"}</p>
+          <p>🏬 Bodega: {item.warehouse || inv?.warehouse || "—"}</p>
+          {(item.returnedQty || 0) > 0 && <p>📦 Devuelto a bodega: {item.returnedQty}/{item.quantity}</p>}
+        </div>
+
+        {photos.length > 0 && (
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1">📷 Fotos</p>
+            <div className="flex gap-2 flex-wrap">
+              {photos.map((p: string, idx: number) => (
+                <a key={idx} href={p} target="_blank" rel="noreferrer">
+                  <img src={p} alt="foto" className="w-20 h-20 object-cover rounded-lg border" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-2">
+            📋 Bitácora completa ({logs.length})
+          </p>
+          <ol className="relative border-l-2 border-gray-200 dark:border-gray-700 ml-2 space-y-3">
+            {logs.map((log: any) => (
+              <li key={log.id} className="ml-4">
+                <span className="absolute -left-[7px] mt-1.5 h-3 w-3 rounded-full bg-blue-500 border-2 border-white dark:border-gray-800" />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-xs font-bold text-gray-900 dark:text-white">
+                    {ACTION_LABELS[log.action] || log.action}
+                  </span>
+                  <span className="text-[11px] text-gray-400">
+                    {fmtDateTime(log.createdAt)}
+                    {log.user?.name ? ` · ${log.user.name}` : ""}
+                  </span>
+                  {log.status && (
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${STATUS_COLORS[log.status] || "bg-gray-100 text-gray-600"}`}>
+                      {STATUS_LABELS[log.status] || log.status}
+                    </span>
+                  )}
+                </div>
+                {log.comment && (
+                  <p className="mt-0.5 text-sm text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words">
+                    {log.comment}
+                  </p>
+                )}
+              </li>
+            ))}
+            {logs.length === 0 && <li className="ml-4 text-sm text-gray-400">Sin movimientos en la bitácora.</li>}
+          </ol>
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+          {(canTaller || canBodega) && item.status !== "PENDIENTE" && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                const target = item;
+                setDetailItemId(null);
+                openCommentModal(target, "COMENTARIO");
+              }}
+            >
+              💬 Agregar comentario
+            </Button>
+          )}
+          <Button onClick={() => setDetailItemId(null)}>Cerrar</Button>
+        </div>
+      </div>
     );
   }
 
@@ -1697,6 +1927,16 @@ export default function TallerPage() {
           )}
         </div>
       </section>
+
+      {/* Modal detalle completo del equipo (clic en la tarjeta) */}
+      <Modal
+        isOpen={!!detailItemId && !!detailItem}
+        onClose={() => setDetailItemId(null)}
+        title="Detalle del equipo en taller"
+        size="2xl"
+      >
+        {detailItem ? renderTicketDetail(detailItem) : null}
+      </Modal>
 
       {/* Modal diagnóstico */}
       <Modal isOpen={!!editItem} onClose={() => setEditItem(null)} title="Diagnóstico y repuesto">
