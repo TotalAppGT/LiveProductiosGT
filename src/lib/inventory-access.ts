@@ -52,7 +52,10 @@ export function isWorkshopTechnicianProfile(user: {
 }): boolean {
   if (!user) return false;
   const position = normalizeAccessText(user.position);
-  if (/(^|\s)(taller|tecnico|tecnica|reparacion|reparaciones)(\s|$)/.test(position) || position.includes("taller")) return true;
+  // Solo personal con cargo de Taller (ej. "Taller", "Encargado de Taller",
+  // "Técnico de Taller"). Otros cargos "Técnico" (audio, iluminación, etc.)
+  // no se mezclan con taller. José Marroquín siempre queda reconocido.
+  if (position.includes("taller")) return true;
   const name = normalizeAccessText(user.name);
   return name.includes("marroquin");
 }

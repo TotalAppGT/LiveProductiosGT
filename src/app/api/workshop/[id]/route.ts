@@ -63,13 +63,15 @@ async function addWorkshopLogs(
 
 function parseDate(value: unknown): Date | null {
   if (!value) return null;
+  const now = new Date();
+  const clamp = (d: Date) => (d.getTime() > now.getTime() ? now : d);
   const text = String(value).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     const d = new Date(`${text}T12:00:00.000-06:00`);
-    if (Number.isFinite(d.getTime())) return d;
+    if (Number.isFinite(d.getTime())) return clamp(d);
   }
   const d = new Date(text);
-  return Number.isFinite(d.getTime()) ? d : null;
+  return Number.isFinite(d.getTime()) ? clamp(d) : null;
 }
 
 export async function PUT(

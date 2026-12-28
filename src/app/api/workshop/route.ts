@@ -467,16 +467,18 @@ export async function POST(request: NextRequest) {
 }
 
 function parseGuatemalaDate(value: unknown): Date {
+  const now = new Date();
+  const clamp = (d: Date) => (d.getTime() > now.getTime() ? now : d);
   const text = String(value ?? "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     const date = new Date(`${text}T12:00:00.000-06:00`);
-    if (Number.isFinite(date.getTime())) return date;
+    if (Number.isFinite(date.getTime())) return clamp(date);
   }
   if (text) {
     const date = new Date(text);
-    if (Number.isFinite(date.getTime())) return date;
+    if (Number.isFinite(date.getTime())) return clamp(date);
   }
-  return new Date();
+  return now;
 }
 
 // Devuelve el id de un técnico de taller válido (cargo Taller o José Marroquín).
@@ -493,16 +495,12 @@ async function resolveTechnicianId(preferred?: string | null): Promise<string> {
     select: { id: true },
   });
   if (jose) return jose.id;
-  const tech = await prisma.user.findFirst({
-    where: {
-      active: true,
-      OR: [
-        { position: { contains: "taller", mode: "insensitive" } },
-        { position: { contains: "tecnico", mode: "insensitive" } },
-      ],
-    },
+  // Otros técnicos: solo si tienen en Personal un cargo que incluya "Taller".
+  const candidates = await prisma.user.findMany({
+    where: { active: true, position: { contains: "taller", mode: "insensitive" } },
     orderBy: { createdAt: "asc" },
-    select: { id: true },
+    select: { id: true, position: true, name: true },
   });
+  const tech = candidates.find((u) => isWorkshopTechnicianProfile(u));
   return tech?.id || "";
 }
