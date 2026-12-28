@@ -11,6 +11,7 @@ import {
   Wrench,
   User,
   Pencil,
+  Trash2,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
@@ -81,6 +82,8 @@ export default function VehiculosPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [maintVehicle, setMaintVehicle] = useState<Vehicle | null>(null);
+  const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const fetchVehicles = useCallback(async () => {
     if (!token) return;
@@ -137,6 +140,30 @@ export default function VehiculosPage() {
   });
 
   const canManage = user?.role === "DUENO" || user?.role === "ADMIN" || user?.role === "JEFE";
+  const canDelete = user?.role === "DUENO" || user?.role === "ADMIN";
+
+  async function confirmDeleteVehicle() {
+    if (!deletingVehicle) return;
+    setDeleteBusy(true);
+    try {
+      const res = await fetch(`/api/vehicles/${deletingVehicle.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        toast.success(json.message || "Vehículo eliminado");
+        setDeletingVehicle(null);
+        await fetchVehicles();
+      } else {
+        toast.error(json?.error || "No se pudo eliminar el vehículo");
+      }
+    } catch {
+      toast.error("Error de conexión al eliminar");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -327,6 +354,16 @@ export default function VehiculosPage() {
                   </select>
                 </div>
               )}
+
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => setDeletingVehicle(vehicle)}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/60 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Eliminar vehículo
+                </button>
+              )}
             </Card>
           ))}
         </div>
@@ -343,6 +380,45 @@ export default function VehiculosPage() {
         vehicle={editingVehicle}
         onSaved={fetchVehicles}
       />
+
+      <Modal
+        isOpen={!!deletingVehicle}
+        onClose={() => { if (!deleteBusy) setDeletingVehicle(null); }}
+        title="Eliminar vehículo"
+      >
+        {deletingVehicle && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-900/20 p-3">
+              <p className="font-semibold text-red-700 dark:text-red-300">
+                {deletingVehicle.name} · {deletingVehicle.plate}
+              </p>
+              <p className="text-sm text-red-700/80 dark:text-red-300/80 mt-1">
+                Esta acción no se puede deshacer. Se eliminará el vehículo del sistema y de la hoja de Control de Vehículos. Las bitácoras, inspecciones y viajes históricos se conservan.
+              </p>
+            </div>
+            {deletingVehicle.status === "EN_USO" && (
+              <p className="text-sm font-medium text-amber-700 dark:text-amber-300">
+                El vehículo está marcado EN USO. Primero cierra la bitácora de regreso para poder eliminarlo.
+              </p>
+            )}
+            <div className="flex justify-end gap-3 pt-1">
+              <Button variant="ghost" type="button" onClick={() => setDeletingVehicle(null)} disabled={deleteBusy}>
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                type="button"
+                onClick={confirmDeleteVehicle}
+                isLoading={deleteBusy}
+                disabled={deletingVehicle.status === "EN_USO"}
+                leftIcon={<Trash2 className="h-4 w-4" />}
+              >
+                Eliminar vehículo
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <MaintenanceModal
         key={maintVehicle?.id || "maint"}

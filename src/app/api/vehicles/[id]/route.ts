@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateRequest, hasMinRole } from "@/lib/auth";
-import { syncVehicleToSheet } from "@/lib/vehicle-sheets";
+import { removeVehicleFromSheet, syncVehicleToSheet } from "@/lib/vehicle-sheets";
 
 export async function GET(
   request: NextRequest,
@@ -170,7 +170,12 @@ export async function DELETE(
 
     const { id } = await params;
 
-    const existingVehicle = await prisma.vehicle.findUnique({ where: { id } });
+    const existingVehicle = await prisma.vehicle.findUnique({
+      where: { id },
+      include: {
+        _count: { select: { eventVehicles: true } },
+      },
+    });
     if (!existingVehicle) {
       return NextResponse.json(
         { success: false, error: "Vehículo no encontrado" },
@@ -178,17 +183,69 @@ export async function DELETE(
       );
     }
 
-    await prisma.vehicle.delete({ where: { id } });
+    // No permitir eliminar un vehículo que está en uso o tiene un viaje VIP abierto.
+    const [openLog, openLuxury] = await Promise.all([
+      prisma.vehicleLog.findFirst({
+        where: { vehicleId: id, status: "EN_USO" },
+        select: { id: true, tripCode: true },
+      }),
+      prisma.luxuryTrip.findFirst({
+        where: { vehicleId: id, status: "ABIERTO" },
+        select: { id: true, code: true },
+      }),
+    ]);
 
-    await prisma.activity.create({
-      data: {
-        userId: auth.payload.userId,
-        action: "ELIMINAR_VEHICULO",
-        resource: "VEHICLE",
-        resourceId: id,
-        details: `Vehículo "${existingVehicle.name}" (${existingVehicle.plate}) eliminado`,
-      },
+    if (existingVehicle.status === "EN_USO" || openLog) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "No se puede eliminar: el vehículo está en uso. Cierra la bitácora de regreso primero.",
+        },
+        { status: 409 }
+      );
+    }
+
+    if (openLuxury) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "No se puede eliminar: tiene un viaje Luxury VIP abierto. Ciérralo primero.",
+        },
+        { status: 409 }
+      );
+    }
+
+    if (existingVehicle._count.eventVehicles > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "No se puede eliminar: está asignado a eventos. Quítalo de los eventos primero.",
+        },
+        { status: 409 }
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // Conservar bitácoras, inspecciones, viajes y asignaciones históricas sin el vínculo al vehículo.
+      await tx.vehicleLog.updateMany({ where: { vehicleId: id }, data: { vehicleId: null } });
+      await tx.vehicleInspection.updateMany({ where: { vehicleId: id }, data: { vehicleId: null } });
+      await tx.luxuryTrip.updateMany({ where: { vehicleId: id }, data: { vehicleId: null } });
+      await tx.eventCrewAssignment.updateMany({ where: { vehicleId: id }, data: { vehicleId: null } });
+      await tx.vehicleMaintenance.deleteMany({ where: { vehicleId: id } });
+      await tx.vehicle.delete({ where: { id } });
+      await tx.activity.create({
+        data: {
+          userId: auth.payload.userId,
+          action: "ELIMINAR_VEHICULO",
+          resource: "VEHICLE",
+          resourceId: id,
+          details: `Vehículo "${existingVehicle.name}" (${existingVehicle.plate}) eliminado`,
+        },
+      });
     });
+
+    // Reflejar la eliminación en la hoja espejo "Control de Vehículos".
+    removeVehicleFromSheet(existingVehicle as any).catch(() => {});
 
     return NextResponse.json(
       { success: true, message: "Vehículo eliminado exitosamente" },

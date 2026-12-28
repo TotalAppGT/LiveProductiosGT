@@ -171,6 +171,32 @@ export async function syncVehicleToSheet(vehicle: {
   } catch (e) { console.error("syncVehicleToSheet:", e); }
 }
 
+// Al eliminar un vehículo en el Admin, se quita también la fila de la hoja espejo.
+export async function removeVehicleFromSheet(vehicle: { plate: string; fleet?: string | null }) {
+  try {
+    const title = String(vehicle.fleet || "GENERAL").toUpperCase() === "LUXURY" ? "VehiculosLuxury" : "Vehiculos";
+    const plate = String(vehicle.plate || "").trim().toLowerCase();
+    if (!plate) return;
+    const meta = await sheetsFetch(`?fields=sheets.properties`);
+    const sheet = (meta?.json?.sheets || []).find((s: any) => s?.properties?.title === title);
+    const sheetId = sheet?.properties?.sheetId;
+    if (sheetId === undefined || sheetId === null) return;
+    const rows = await getSheetRows(title);
+    const idx = rows.findIndex((r, i) => i > 0 && String(r?.[0] ?? "").trim().toLowerCase() === plate);
+    if (idx < 0) return;
+    await sheetsFetch(`:batchUpdate`, {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [{
+          deleteDimension: {
+            range: { sheetId, dimension: "ROWS", startIndex: idx, endIndex: idx + 1 },
+          },
+        }],
+      }),
+    });
+  } catch (e) { console.error("removeVehicleFromSheet:", e); }
+}
+
 export async function syncDriverToSheet(driver: { name: string; position?: string | null; phone?: string | null; active?: boolean }) {
   try {
     const name = String(driver.name || "").trim();

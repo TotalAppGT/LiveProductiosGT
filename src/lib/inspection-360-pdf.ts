@@ -37,7 +37,7 @@ export async function generateInspection360Pdf(insp: any): Promise<Buffer> {
     subtitle: "Checklist de 24 puntos · Evidencia fotográfica",
     code: insp.code || "SIN CÓDIGO",
     rightTitle: "Código de inspección",
-    badgeText: `● SEMÁFORO ${sem}`,
+    badgeText: `SEMÁFORO ${sem}`,
     badgeColor: semColor,
   });
 
@@ -149,7 +149,7 @@ export async function generateInspection360Pdf(insp: any): Promise<Buffer> {
   }
 
   // 4. Firma
-  fleetSection(doc, 4, "Firma del responsable");
+  fleetSection(doc, 4, "Firma del responsable", { keepWith: 102 });
   fleetSignatures(doc, [
     {
       title: "Firma del responsable de la inspección",

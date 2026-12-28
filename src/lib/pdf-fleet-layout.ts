@@ -95,11 +95,18 @@ export function fleetHeader(
   doc.y = y0 + h + 12;
 }
 
-export function fleetSection(doc: any, num: string | number, title: string, color = FLEET.primary) {
+export function fleetSection(
+  doc: any,
+  num: string | number,
+  title: string,
+  opts?: { color?: string; keepWith?: number }
+) {
+  const color = opts?.color || FLEET.primary;
   const left = doc.page.margins.left;
   const totalW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
   const bottom = doc.page.height - doc.page.margins.bottom;
-  if (doc.y + 44 > bottom) doc.addPage();
+  // Evita dejar el título de la sección solo al final de la página.
+  if (doc.y + 29 + (opts?.keepWith || 0) > bottom) doc.addPage();
   const y = doc.y;
   doc.roundedRect(left, y, totalW, 22, 4).fill("#eef4ff");
   doc.rect(left, y + 3, 4, 16).fill(color);

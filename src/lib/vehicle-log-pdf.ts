@@ -64,7 +64,7 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
 
   // 2. Fotos salida
   fleetSection(doc, 2, "Fotos de salida (6)");
-  fleetPhotos(doc, log.startPhotos || [], START_LABELS, { perRow: 3, boxH: 108 });
+  fleetPhotos(doc, log.startPhotos || [], START_LABELS, { perRow: 3, boxH: isFinal ? 108 : 90 });
 
   if (isFinal) {
     // 3. Retorno
@@ -91,14 +91,14 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
     fleetPhotos(doc, log.endPhotos || [], END_LABELS, { perRow: 3, boxH: 108 });
 
     // 5. Firmas
-    fleetSection(doc, 5, "Firmas");
+    fleetSection(doc, 5, "Firmas", { keepWith: 102 });
     fleetSignatures(doc, [
       { title: "Firma de quien sale (recibe el vehículo)", name: log.responsibleName || log.driver?.name || "", date: fmtGtDate(log.startAt), dataUrl: log.startSignature },
       { title: "Firma de quien regresa (entrega el vehículo)", name: log.responsibleName || log.driver?.name || "", date: fmtGtDate(log.endAt), dataUrl: log.endSignature },
     ]);
   } else {
     // 3. Firma salida + retorno pendiente
-    fleetSection(doc, 3, "Firmas");
+    fleetSection(doc, 3, "Firmas", { keepWith: 102 });
     fleetSignatures(doc, [
       { title: "Firma de quien sale (recibe el vehículo)", name: log.responsibleName || log.driver?.name || "", date: fmtGtDate(log.startAt), dataUrl: log.startSignature },
       { title: "Firma de quien regresa (entrega el vehículo)", pending: "Pendiente de firma al registrar el retorno" },

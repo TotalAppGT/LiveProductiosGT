@@ -99,7 +99,7 @@ export async function generateLuxuryTripPdf(trip: any): Promise<Buffer> {
     if (trip.obsIn) fleetNote(doc, trip.obsIn, { title: "Observaciones de cierre", bg: FLEET.amberSoft, border: "#fcd34d" });
   }
 
-  fleetSection(doc, closed ? 4 : 3, "Firmas");
+  fleetSection(doc, closed ? 4 : 3, "Firmas", { keepWith: 102 });
   fleetSignatures(doc, [
     { title: "Firma de apertura / entrega", name: trip.clientName || trip.pilotName || "", date: fmtGtDateTime(trip.startAt), dataUrl: trip.signatureOut || null, pending: trip.signatureOut ? undefined : "Sin firma registrada" },
     closed
