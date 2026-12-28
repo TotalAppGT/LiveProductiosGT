@@ -221,6 +221,8 @@ model User {
   createdOrders     Order[]        @relation("OrderCreator")
   createdTemplates  OrderTemplate[] @relation("OrderTemplateCreator")
   vehicleLogs       VehicleLog[]   @relation("VehicleLogDriver")
+  vehicleInspections VehicleInspection[] @relation("VehicleInspectionInspector")
+  luxuryTripsCreated LuxuryTrip[]        @relation("LuxuryTripCreator")
   createdReports    Report[]       @relation("ReportCreator")
   personalNotes     PersonalNote[] @relation("PersonalNoteOwner")
   createdPurchases   Purchase[]         @relation("PurchaseCreator")
@@ -568,6 +570,7 @@ model Vehicle {
   type               VehicleType   @default(OTRO)
   status             VehicleStatus @default(DISPONIBLE)
   assignedToId       String?
+  fleet              String?       @default("GENERAL") // GENERAL | LUXURY
   mileage            Int?
   fuelLevel          Int?
   seats              Int?
@@ -591,8 +594,118 @@ model Vehicle {
   tenant             Tenant?              @relation(fields: [tenantId], references: [id])
   maintenanceRecords VehicleMaintenance[]
   vehicleLogs        VehicleLog[]
+  vehicleInspections VehicleInspection[]
+  luxuryTrips        LuxuryTrip[]
   eventVehicles      EventVehicle[]
   crewAssignments    EventCrewAssignment[] @relation("AssignmentVehicle")
+}
+
+// Responsables / pilotos / choferes de la flota (hoja "Responsables").
+model VehicleDriver {
+  id        String   @id @default(cuid())
+  name      String
+  position  String   @default("Chofer") // Chofer | Piloto | Piloto VIP | Encargado
+  phone     String?
+  active    Boolean  @default(true)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+}
+
+// Inspección general 360 del vehículo (hoja "Inspeccion360").
+model VehicleInspection {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  vehicleId       String?
+  vehicle         Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  plate           String
+  vehicleName     String
+  responsibleName String
+  inspectorId     String
+  inspector       User     @relation("VehicleInspectionInspector", fields: [inspectorId], references: [id])
+  km              Int
+  fuel            String?
+  score           Int      @default(0)
+  semaforo        String   @default("ROJO") // VERDE | AMARILLO | ROJO
+  criticos        String?  @db.Text
+  observaciones   String?  @db.Text
+  photos          String[] @default([])
+  detail          Json?
+  signature       String?  @db.Text
+  lat             Float?
+  lng             Float?
+  pdfReportId     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([vehicleId])
+}
+
+// Viajes VIP (hojas "Luxury", "LuxuryParadas", "LuxuryRastreo").
+model LuxuryTrip {
+  id              String       @id @default(cuid())
+  code            String       @unique
+  clientName      String
+  pax             Int?
+  pilotName       String
+  vehicleId       String?
+  vehicle         Vehicle?     @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  plate           String
+  vehicleName     String
+  startAt         DateTime     @default(now())
+  startKm         Int
+  route           String?
+  status          String       @default("ABIERTO") // ABIERTO | CERRADO
+  endAt           DateTime?
+  endKm           Int?
+  kmTotal         Int?
+  inventoryOut    String?
+  cleaningOut     String?
+  obsOut          String?      @db.Text
+  obsIn           String?      @db.Text
+  fuelOut         String?
+  oilOut          String?
+  waterOut        String?
+  tiresOut        String?
+  fuelIn          String?
+  oilIn           String?
+  waterIn         String?
+  tiresIn         String?
+  inventoryIn     String?
+  cleaningIn      String?
+  signatureOut    String?      @db.Text
+  signatureIn     String?      @db.Text
+  startReportId   String?
+  endReportId     String?
+  createdById     String
+  createdBy       User         @relation("LuxuryTripCreator", fields: [createdById], references: [id])
+  stops           LuxuryStop[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([createdAt])
+}
+
+model LuxuryStop {
+  id          String    @id @default(cuid())
+  tripId      String
+  trip        LuxuryTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  num         Int       @default(1)
+  at          DateTime  @default(now())
+  place       String
+  activity    String?
+  km          Int?
+  lat         Float?
+  lng         Float?
+  notes       String?   @db.Text
+  photos      String[]  @default([])
+  createdById String
+  createdAt   DateTime  @default(now())
+
+  @@index([tripId])
 }
 
 model VehicleMaintenance {
@@ -878,28 +991,43 @@ model OrderTemplate {
 }
 
 model VehicleLog {
-  id           String    @id @default(cuid())
-  vehicleId    String?
-  vehicle      Vehicle?  @relation(fields: [vehicleId], references: [id])
-  plate        String
-  vehicleType  String
-  driverId     String
-  driver       User      @relation("VehicleLogDriver", fields: [driverId], references: [id])
-  status       String    @default("EN_USO")
-  startKm      Int
-  startWater   String    @default("")
-  startOil     String    @default("")
-  startPhotos  String[]  @default([])
-  startAt      DateTime  @default(now())
-  startComment String?
-  endKm        Int?
-  endWater     String?
-  endOil       String?
-  endPhotos    String[]  @default([])
-  endAt        DateTime?
-  endComment   String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  tripCode        String?   @unique
+  vehicleId       String?
+  vehicle         Vehicle?  @relation(fields: [vehicleId], references: [id])
+  plate           String
+  vehicleType     String
+  responsibleName String?
+  driverId        String
+  driver          User      @relation("VehicleLogDriver", fields: [driverId], references: [id])
+  status          String    @default("EN_USO")
+  destination     String?
+  startKm         Int
+  startFuel       String    @default("")
+  startWater      String    @default("")
+  startOil        String    @default("")
+  startTires      String    @default("")
+  startPhotos     String[]  @default([])
+  startSignature  String?   @db.Text
+  startLat        Float?
+  startLng        Float?
+  startAt         DateTime  @default(now())
+  startComment    String?
+  startReportId   String?
+  endKm           Int?
+  endFuel         String?
+  endWater        String?
+  endOil          String?
+  endTires        String?
+  endPhotos       String[]  @default([])
+  endSignature    String?   @db.Text
+  endLat          Float?
+  endLng          Float?
+  endAt           DateTime?
+  endComment      String?
+  endReportId     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   fuelEntries VehicleLogFuel[]
 }

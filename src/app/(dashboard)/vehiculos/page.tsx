@@ -372,6 +372,7 @@ function VehicleFormModal({
   const [name, setName] = useState(vehicle?.name || "");
   const [plate, setPlate] = useState(vehicle?.plate || "");
   const [type, setType] = useState(vehicle?.type || "PANEL");
+  const [fleet, setFleet] = useState(String((vehicle as any)?.fleet || "GENERAL").toUpperCase() === "LUXURY" ? "LUXURY" : "GENERAL");
   const [status, setStatus] = useState(vehicle?.status || "DISPONIBLE");
   const [mileage, setMileage] = useState(vehicle?.mileage?.toString() || "");
   const [fuelLevel, setFuelLevel] = useState(vehicle?.fuelLevel?.toString() || "");
@@ -403,6 +404,7 @@ function VehicleFormModal({
           name: name.trim(),
           plate: plate.trim().toUpperCase(),
           type,
+          fleet,
           status,
           mileage: mileage ? parseInt(mileage) : undefined,
           fuelLevel: fuelLevel ? parseInt(fuelLevel) : undefined,
@@ -438,6 +440,18 @@ function VehicleFormModal({
         <div className="grid grid-cols-2 gap-4">
           <Input label="Nombre" value={name} onChange={(e) => setName(e.target.value)} required />
           <Input label="Placa" value={plate} onChange={(e) => setPlate(e.target.value)} required />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Flota</label>
+          <select
+            value={fleet}
+            onChange={(e) => setFleet(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="GENERAL">Flota general (hoja Vehiculos)</option>
+            <option value="LUXURY">Luxury VIP · Mercedes (hoja VehiculosLuxury)</option>
+          </select>
+          <p className="text-[11px] text-gray-400 mt-1">Los vehículos Luxury VIP se usan en el módulo Luxury VIP y no aparecen en la bitácora general.</p>
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>

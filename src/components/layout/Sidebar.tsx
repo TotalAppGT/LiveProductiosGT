@@ -100,8 +100,17 @@ const navGroups: NavGroup[] = [
     { label: "Inventario", href: "/inventario", icon: Package },
     { label: "Pérdidas", href: "/perdidas", icon: PackageX, requiresInventory: true },
     { label: "Taller", href: "/taller", icon: Wrench },
+    ],
+  },
+  {
+    label: "Vehículos",
+    items: [
+    { label: "Dashboard de flota", href: "/flota", icon: Activity },
     { label: "Vehículos", href: "/vehiculos", icon: Truck },
-    { label: "Uso de Vehículos", href: "/bitacora-vehiculos", icon: Car },
+    { label: "Pilotos / Responsables", href: "/vehiculos/pilotos", icon: Users },
+    { label: "Bitácora de uso", href: "/bitacora-vehiculos", icon: Car },
+    { label: "Inspección 360", href: "/inspeccion-360", icon: Shield },
+    { label: "Luxury VIP", href: "/luxury-vip", icon: Crown },
     ],
   },
   {

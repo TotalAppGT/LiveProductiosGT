@@ -1,51 +1,75 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Truck, Plus, Camera, Fuel, Check, FileText, Car } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Truck, Plus, FileText, Fuel, Check, Car, MapPin, Share2, History, Loader2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import CameraCaptureButton from "@/components/vehicles/CameraCaptureButton";
+import SignaturePad from "@/components/vehicles/SignaturePad";
+import { sharePdfWhatsApp } from "@/lib/share-pdf";
+
+const START_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
+const END_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
+const FUEL_LABELS = ["Tablero antes", "Bomba/Gasolinera", "Factura", "Tablero después"];
+const FUEL_LEVELS = ["Lleno", "3/4", "1/2", "1/4", "Reserva"];
+const FLUID_LEVELS = ["Lleno", "Medio", "Bajo"];
+const TIRE_STATES = ["Buen Estado", "Desgaste medio", "Cambiar"];
+
+const selectClass = "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white";
+
+function fmt(value?: string | null) {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+
 
 export default function BitacoraVehiculosPage() {
-  const { user, token } = useAuth();
+  const { token } = useAuth();
   const [logs, setLogs] = useState<any[]>([]);
   const [vehicles, setVehicles] = useState<any[]>([]);
+  const [drivers, setDrivers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showStart, setShowStart] = useState(false);
-  const [activeLog, setActiveLog] = useState<any | null>(null);
   const [vehicleFilter, setVehicleFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [showStart, setShowStart] = useState(false);
+  const [activeLog, setActiveLog] = useState<any | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  // Start form
+  // Formulario de salida
   const [vehicleId, setVehicleId] = useState("");
-  const [plate, setPlate] = useState("");
-  const [vehicleType, setVehicleType] = useState("");
+  const [responsibleName, setResponsibleName] = useState("");
+  const [destination, setDestination] = useState("");
   const [startKm, setStartKm] = useState("");
-  const [startWater, setStartWater] = useState("Normal");
-  const [startOil, setStartOil] = useState("Normal");
-  const [startPhotos, setStartPhotos] = useState<string[]>([]);
+  const [startFuel, setStartFuel] = useState("Lleno");
+  const [startWater, setStartWater] = useState("Lleno");
+  const [startOil, setStartOil] = useState("Lleno");
+  const [startTires, setStartTires] = useState("Buen Estado");
+  const [startPhotos, setStartPhotos] = useState<(string | null)[]>(Array(6).fill(null));
+  const [startSignature, setStartSignature] = useState<string | null>(null);
   const [startComment, setStartComment] = useState("");
+  const [startLat, setStartLat] = useState<number | null>(null);
+  const [startLng, setStartLng] = useState<number | null>(null);
 
   const fetchData = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    if (!token) return;
     setLoading(true);
     try {
-      const [lRes, vRes] = await Promise.all([
+      const [lRes, vRes, dRes] = await Promise.all([
         fetch("/api/vehicle-logs", { headers: { Authorization: `Bearer ${token}` } }),
-        fetch("/api/vehicles", { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("/api/vehicles?limit=200", { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("/api/vehicle-drivers", { headers: { Authorization: `Bearer ${token}` } }),
       ]);
-      const lJson = await lRes.json();
-      const vJson = await vRes.json();
-      if (lJson.success) setLogs(lJson.data);
-      if (vJson.success) setVehicles(vJson.data);
+      const [lJson, vJson, dJson] = await Promise.all([lRes.json(), vRes.json(), dRes.json()]);
+      if (lJson.success) setLogs(lJson.data || []);
+      if (vJson.success) setVehicles(vJson.data || []);
+      if (dJson.success) setDrivers(dJson.data || []);
     } catch {
-      toast.error("Error al cargar");
+      toast.error("Error al cargar bitácoras");
     } finally {
       setLoading(false);
     }
@@ -53,402 +77,395 @@ export default function BitacoraVehiculosPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  // La lista viene sin fotos (liviana). Al abrir el detalle se piden las fotos.
-  async function openDetail(log: any) {
-    try {
-      const res = await fetch(`/api/vehicle-logs/${log.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json();
-      setActiveLog(json.success ? json.data : log);
-    } catch {
-      setActiveLog(log);
-    }
+  const generalVehicles = useMemo(
+    () => vehicles.filter((v) => String(v.fleet || "GENERAL").toUpperCase() !== "LUXURY"),
+    [vehicles]
+  );
+
+  function openDetail(log: any) {
+    setActiveLog({ ...log, _loading: true });
+    fetch(`/api/vehicle-logs/${log.id}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((j) => setActiveLog(j.success ? j.data : log))
+      .catch(() => setActiveLog(log));
   }
 
-  function onSelectVehicle(vId: string) {
-    const v = vehicles.find((x) => x.id === vId);
-    setVehicleId(vId);
-    setPlate(v?.plate || "");
-    setVehicleType(v?.type || "");
+  function resetStart() {
+    setVehicleId(""); setResponsibleName(""); setDestination(""); setStartKm("");
+    setStartFuel("Lleno"); setStartWater("Lleno"); setStartOil("Lleno"); setStartTires("Buen Estado");
+    setStartPhotos(Array(6).fill(null)); setStartSignature(null); setStartComment(""); setStartLat(null); setStartLng(null);
   }
 
-  async function compressImage(file: File): Promise<string> {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = (e) => {
-        const img = new Image();
-        img.src = e.target?.result as string;
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const maxSize = 1000;
-          let width = img.width;
-          let height = img.height;
-          if (width > height) {
-            if (width > maxSize) { height *= maxSize / width; width = maxSize; }
-          } else {
-            if (height > maxSize) { width *= maxSize / height; height = maxSize; }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx?.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/jpeg", 0.7));
-        };
-      };
-    });
+  function onSelectVehicle(id: string) {
+    setVehicleId(id);
+    const v = generalVehicles.find((x) => x.id === id);
+    if (v?.mileage != null) setStartKm(String(v.mileage));
   }
 
-  async function uploadCameraPhoto(callback: (url: string) => void) {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.capture = "environment";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const dataUrl = await compressImage(file);
-      callback(dataUrl);
-    };
-    input.click();
+  function getGps(setLat: (n: number | null) => void, setLng: (n: number | null) => void) {
+    if (!navigator.geolocation) return toast.error("GPS no disponible en este dispositivo");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setLat(pos.coords.latitude); setLng(pos.coords.longitude); toast.success("Ubicación GPS capturada"); },
+      () => toast.error("No se pudo obtener la ubicación"),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   }
 
   async function startLog() {
-    if (!plate || !vehicleType || !startKm) return toast.error("Completa vehículo, placa y kilometraje");
-    if (startPhotos.length < 6) return toast.error("Debes tomar las 6 fotos obligatorias");
-    const res = await fetch("/api/vehicle-logs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ vehicleId, plate, vehicleType, startKm, startWater, startOil, startPhotos, startComment }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      toast.success("Bitácora iniciada");
+    const v = generalVehicles.find((x) => x.id === vehicleId);
+    if (!v) return toast.error("Selecciona el vehículo");
+    if (!responsibleName) return toast.error("Selecciona el responsable / piloto");
+    if (!destination.trim()) return toast.error("Escribe el destino");
+    if (!startKm || Number(startKm) < 0) return toast.error("Ingresa el kilometraje de salida");
+    if (startPhotos.some((p) => !p)) return toast.error("Toma las 6 fotos de salida");
+    if (!startSignature) return toast.error("Falta la firma de quien sale");
+    setSaving(true);
+    try {
+      const res = await fetch("/api/vehicle-logs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          vehicleId: v.id, plate: v.plate, vehicleType: v.name || v.type, responsibleName, destination: destination.trim(),
+          startKm, startFuel, startWater, startOil, startTires, startPhotos, startSignature,
+          startComment: startComment.trim() || undefined, startLat, startLng,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) { toast.error(json?.error || "No se pudo registrar la salida"); return; }
+      toast.success(json.message || "Salida registrada");
       setShowStart(false);
-      resetStartForm();
-      fetchData();
-    } else toast.error(json.error || "Error");
-  }
-
-  function resetStartForm() {
-    setVehicleId(""); setPlate(""); setVehicleType(""); setStartKm("");
-    setStartWater("Normal"); setStartOil("Normal"); setStartPhotos([]); setStartComment("");
+      resetStart();
+      await fetchData();
+      if (json.data?.id) openDetail(json.data);
+    } catch {
+      toast.error("Error de conexión al registrar la salida");
+    } finally { setSaving(false); }
   }
 
   const filteredLogs = logs.filter((l) => {
     if (vehicleFilter && l.vehicleId !== vehicleFilter) return false;
-    if (search) {
+    if (search.trim()) {
       const q = search.toLowerCase();
-      if (!String(l.plate || "").toLowerCase().includes(q) && !String(l.vehicleType || "").toLowerCase().includes(q)) return false;
+      const hay = [l.plate, l.vehicleType, l.responsibleName, l.destination, l.tripCode, l.driver?.name].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
     }
     return true;
   });
 
-  if (loading) return <div className="p-8 text-center text-gray-500">Cargando...</div>;
+  if (loading) {
+    return <div className="p-8 text-center text-gray-500 flex items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Cargando bitácoras…</div>;
+  }
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <Truck className="w-6 h-6" /> Uso de Vehículos
-        </h1>
-        <Button onClick={() => setShowStart(true)}>
-          <Plus className="w-4 h-4 mr-1" /> Iniciar Uso
-        </Button>
+      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2"><Truck className="w-6 h-6" /> Bitácora de Uso de Vehículos</h1>
+          <p className="text-sm text-gray-500">Salida y regreso con fotos tomadas desde la cámara, firma digital, GPS y PDF para WhatsApp.</p>
+        </div>
+        <Button onClick={() => { resetStart(); setShowStart(true); }} leftIcon={<Plus className="w-4 h-4" />}>Iniciar uso (salida)</Button>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
-        <div className="relative flex-1">
-          <input
-            placeholder="Buscar por placa o tipo..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-          />
-        </div>
-        <select
-          value={vehicleFilter}
-          onChange={(e) => setVehicleFilter(e.target.value)}
-          className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-        >
+        <input placeholder="Buscar por placa, responsable, destino, código…" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white" />
+        <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)} className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white">
           <option value="">Todos los vehículos</option>
-          {vehicles.map((v) => (
-            <option key={v.id} value={v.id}>{v.plate} — {v.name}</option>
-          ))}
+          {generalVehicles.map((v: any) => <option key={v.id} value={v.id}>{v.plate} - {v.name}</option>)}
         </select>
       </div>
 
       <div className="grid gap-3">
         {filteredLogs.map((log) => (
-          <Card key={log.id} className="p-4 cursor-pointer hover:border-blue-400" onClick={() => openDetail(log)}>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2">
+          <Card key={log.id} className="p-4 cursor-pointer hover:border-blue-400 transition-colors" onClick={() => openDetail(log)}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-blue-600">{log.plate}</span>
-                  <span className={`px-2 py-0.5 rounded text-xs ${
-                    log.status === "EN_USO" ? "bg-yellow-100 text-yellow-700" : "bg-green-100 text-green-700"
-                  }`}>
+                  <span className="text-xs text-gray-500">{log.vehicleType}</span>
+                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${log.status === "EN_USO" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
                     {log.status === "EN_USO" ? "En uso" : "Finalizado"}
                   </span>
+                  {log.tripCode && <span className="text-[11px] text-gray-400">{log.tripCode}</span>}
                 </div>
-                <h3 className="font-semibold mt-1">{log.vehicleType}</h3>
-                <p className="text-xs text-gray-400">
-                  {log.driver?.name} · Salida: {new Date(log.startAt).toLocaleString("es-GT")} · {log.startKm} km
+                <p className="text-sm text-gray-700 dark:text-gray-200 mt-1">
+                  👤 {log.responsibleName || log.driver?.name || "—"} · 📍 {log.destination || "—"}
                 </p>
-                <p className="text-xs text-gray-400">
-                  {log.status === "FINALIZADO" && log.endKm != null ? `${(log.endKm - log.startKm).toLocaleString()} km recorridos · ` : ""}
-                  {log.endAt ? `Duración: ${Math.max(0, Math.round(((new Date(log.endAt).getTime() - new Date(log.startAt).getTime()) / 3600000) * 10) / 10)} h · ` : ""}
-                  {((log.startPhotoCount ?? log.startPhotos?.length ?? 0) + (log.endPhotoCount ?? log.endPhotos?.length ?? 0) + (log.fuelPhotoCount ?? 0))} fotos
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Salida: {fmt(log.startAt)} · {log.startKm} km
+                  {log.status === "FINALIZADO" && log.endKm != null ? ` · Regreso: ${fmt(log.endAt)} · ${log.endKm} km (${Math.max(0, Number(log.endKm) - Number(log.startKm))} km)` : ""}
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {((log.startPhotoCount || 0) + (log.endPhotoCount || 0) + (log.fuelPhotoCount || 0))} fotos · {log.fuelEntries?.length || 0} carga(s) de combustible
                 </p>
               </div>
-              <Car className="w-5 h-5 text-gray-400" />
+              <Car className="w-5 h-5 text-gray-400 shrink-0" />
             </div>
           </Card>
         ))}
-        {filteredLogs.length === 0 && <p className="text-center text-gray-400 py-8">No hay bitácoras. Inicia una con "Iniciar Uso".</p>}
+        {filteredLogs.length === 0 && <p className="text-center text-gray-400 py-8">No hay bitácoras. Inicia una con “Iniciar uso (salida)”.</p>}
       </div>
 
-      {/* Modal inicio */}
-      <Modal isOpen={showStart} onClose={() => setShowStart(false)} title="Iniciar Uso de Vehículo" size="lg">
-        <div className="space-y-4 p-1">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Vehículo</label>
-            <select value={vehicleId} onChange={(e) => onSelectVehicle(e.target.value)} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white">
-              <option value="">Seleccionar vehículo...</option>
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>{v.type} - {v.plate} ({v.name})</option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Placa" value={plate} onChange={(e) => setPlate(e.target.value)} />
-            <Input label="Tipo vehículo" value={vehicleType} onChange={(e) => setVehicleType(e.target.value)} placeholder="Camión, Panel, Pickup..." />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <Input label="Kilometraje" type="number" value={startKm} onChange={(e) => setStartKm(e.target.value)} />
+      {/* Modal salida */}
+      <Modal isOpen={showStart} onClose={() => setShowStart(false)} title="Iniciar uso · Salida del vehículo" size="xl">
+        <div className="space-y-4 p-1 max-h-[78vh] overflow-y-auto">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Agua</label>
-              <select value={startWater} onChange={(e) => setStartWater(e.target.value)} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-2 text-sm text-gray-900 dark:text-white">
-                <option>Normal</option><option>Bajo</option><option>Crítico</option>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Vehículo *</label>
+              <select value={vehicleId} onChange={(e) => onSelectVehicle(e.target.value)} className={selectClass}>
+                <option value="">Seleccionar vehículo…</option>
+                {generalVehicles.map((v: any) => (
+                  <option key={v.id} value={v.id} disabled={v.status === "EN_USO" && logs.some((l) => l.vehicleId === v.id && l.status === "EN_USO")}>
+                    {v.plate} · {v.name}{v.type ? ` (${v.type})` : ""}{v.mileage != null ? ` · ${v.mileage} km` : ""}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aceite</label>
-              <select value={startOil} onChange={(e) => setStartOil(e.target.value)} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-2 text-sm text-gray-900 dark:text-white">
-                <option>Normal</option><option>Bajo</option><option>Crítico</option>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Responsable / piloto *</label>
+              <select value={responsibleName} onChange={(e) => setResponsibleName(e.target.value)} className={selectClass}>
+                <option value="">Seleccionar responsable…</option>
+                {drivers.map((d: any) => <option key={d.id} value={d.name}>{d.name} · {d.position}</option>)}
               </select>
+              {drivers.length === 0 && <p className="text-[11px] text-amber-700 mt-1">No hay pilotos registrados. Un admin puede agregarlos en Vehículos → Pilotos / Responsables.</p>}
             </div>
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input label="Destino *" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="Ej: Hotel Camino Real, Taller…" className="h-11 text-base" />
+            <Input label="Kilometraje salida *" type="number" inputMode="numeric" value={startKm} onChange={(e) => setStartKm(e.target.value)} className="h-11 text-base" />
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Combustible salida</label>
+              <select value={startFuel} onChange={(e) => setStartFuel(e.target.value)} className={selectClass}>{FUEL_LEVELS.map((x) => <option key={x}>{x}</option>)}</select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aceite</label><select value={startOil} onChange={(e) => setStartOil(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+            <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Agua</label><select value={startWater} onChange={(e) => setStartWater(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+            <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Llantas</label><select value={startTires} onChange={(e) => setStartTires(e.target.value)} className={selectClass}>{TIRE_STATES.map((x) => <option key={x}>{x}</option>)}</select></div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+            <Button type="button" variant="outline" size="sm" onClick={() => getGps(setStartLat, setStartLng)} leftIcon={<MapPin className="h-4 w-4" />}>Capturar GPS (opcional)</Button>
+            {startLat != null && <span>📍 {startLat.toFixed(6)}, {startLng?.toFixed(6)}</span>}
+          </div>
+
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Fotos obligatorias ({startPhotos.length}/6)</label>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-              {["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"].map((label, i) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => uploadCameraPhoto((url) => {
-                    const arr = [...startPhotos];
-                    arr[i] = url;
-                    setStartPhotos(arr);
-                  })}
-                  className={`border-2 border-dashed rounded-lg p-3 text-center text-xs font-medium ${
-                    startPhotos[i] ? "border-green-500 text-green-600 bg-green-50" : "border-blue-400 text-blue-600"
-                  }`}
-                >
-                  <Camera className="w-4 h-4 mx-auto mb-1" />
-                  {startPhotos[i] ? "✅ " + label : label}
-                </button>
+            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de salida (6 obligatorias · solo cámara)</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {START_LABELS.map((label, i) => (
+                <CameraCaptureButton key={label} label={label} required value={startPhotos[i]} onChange={(v) => setStartPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
               ))}
             </div>
           </div>
 
-          <textarea
-            value={startComment}
-            onChange={(e) => setStartComment(e.target.value)}
-            placeholder="Observación o comentario (opcional)"
-            className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
-            rows={2}
-          />
+          <SignaturePad label="Firma de quien sale (responsable / piloto)" required value={startSignature} onChange={setStartSignature} />
 
-          <Button onClick={startLog} className="w-full">
-            <Check className="w-4 h-4 mr-1" /> Iniciar Uso
-          </Button>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Observaciones de salida (opcional)</label>
+            <textarea value={startComment} onChange={(e) => setStartComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Ej: se entrega con cables, herramientas, estado general…" />
+          </div>
+
+          <Button onClick={startLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Registrar salida y generar PDF</Button>
         </div>
       </Modal>
 
       {activeLog && (
-        <VehicleLogDetail
-          log={activeLog}
-          onClose={() => setActiveLog(null)}
-          token={token || ""}
-          onUpdated={fetchData}
-        />
+        <VehicleLogDetailModal log={activeLog} token={token || ""} onClose={() => setActiveLog(null)} onUpdated={async () => { await fetchData(); }} onReload={() => openDetail(activeLog)} />
       )}
     </div>
   );
 }
 
-function VehicleLogDetail({ log, onClose, token, onUpdated }: { log: any; onClose: () => void; token: string; onUpdated: () => void }) {
-  const [current, setCurrent] = useState<any>(log);
-  const [showFuel, setShowFuel] = useState(false);
-  const [fuelPhotos, setFuelPhotos] = useState<string[]>([]);
+function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { log: any; token: string; onClose: () => void; onUpdated: () => Promise<void>; onReload: () => void }) {
+  const current = log;
+  const isActive = current.status === "EN_USO";
+  const [mode, setMode] = useState<"view" | "finish" | "fuel">("view");
+  const [saving, setSaving] = useState(false);
+
+  // Combustible
+  const [fuelPhotos, setFuelPhotos] = useState<(string | null)[]>(Array(4).fill(null));
+  const [fuelKmBefore, setFuelKmBefore] = useState("");
+  const [fuelKmAfter, setFuelKmAfter] = useState("");
+  const [fuelAmount, setFuelAmount] = useState("");
+
+  // Retorno
   const [endKm, setEndKm] = useState("");
-  const [endWater, setEndWater] = useState("Normal");
-  const [endOil, setEndOil] = useState("Normal");
-  const [endPhotos, setEndPhotos] = useState<string[]>([]);
+  const [endFuel, setEndFuel] = useState("Lleno");
+  const [endOil, setEndOil] = useState("Lleno");
+  const [endWater, setEndWater] = useState("Lleno");
+  const [endTires, setEndTires] = useState("Buen Estado");
+  const [endPhotos, setEndPhotos] = useState<(string | null)[]>(Array(6).fill(null));
+  const [endSignature, setEndSignature] = useState<string | null>(null);
   const [endComment, setEndComment] = useState("");
-
-  async function compressImage(file: File): Promise<string> {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = (e) => {
-        const img = new Image();
-        img.src = e.target?.result as string;
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const maxSize = 1000;
-          let width = img.width;
-          let height = img.height;
-          if (width > height) {
-            if (width > maxSize) { height *= maxSize / width; width = maxSize; }
-          } else {
-            if (height > maxSize) { width *= maxSize / height; height = maxSize; }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx?.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/jpeg", 0.7));
-        };
-      };
-    });
-  }
-
-  async function uploadCameraPhoto(callback: (url: string) => void) {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.capture = "environment";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const dataUrl = await compressImage(file);
-      callback(dataUrl);
-    };
-    input.click();
-  }
+  const [endLat, setEndLat] = useState<number | null>(null);
+  const [endLng, setEndLng] = useState<number | null>(null);
 
   async function addFuel() {
-    if (fuelPhotos.length < 4) return toast.error("Se requieren las 4 fotos de combustible");
-    const res = await fetch(`/api/vehicle-logs/${log.id}/fuel`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ photos: fuelPhotos }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      toast.success("Carga de combustible registrada");
-      setShowFuel(false);
-      setFuelPhotos([]);
-      onUpdated();
-    } else toast.error(json.error || "Error");
+    if (fuelPhotos.some((p) => !p)) return toast.error("Toma las 4 fotos de combustible");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/vehicle-logs/${current.id}/fuel`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ photos: fuelPhotos, kmBefore: fuelKmBefore || undefined, kmAfter: fuelKmAfter || undefined, amount: fuelAmount || undefined }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        toast.success(json.message || "Combustible registrado");
+        setMode("view"); setFuelPhotos(Array(4).fill(null)); setFuelKmBefore(""); setFuelKmAfter(""); setFuelAmount("");
+        await onUpdated(); onReload();
+      } else toast.error(json?.error || "Error");
+    } catch { toast.error("Error de conexión"); } finally { setSaving(false); }
   }
 
   async function finishLog() {
-    if (!endKm) return toast.error("Kilometraje final requerido");
-    if (endPhotos.length < 4) return toast.error("Se requieren las 4 fotos de retorno");
-    const res = await fetch(`/api/vehicle-logs/${log.id}/finish`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ endKm, endWater, endOil, endPhotos, endComment }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      toast.success("Bitácora finalizada");
-      onUpdated();
-      onClose();
-    } else toast.error(json.error || "Error");
+    if (!endKm || Number(endKm) < Number(current.startKm)) return toast.error(`Ingresa el kilometraje final (mínimo ${current.startKm} km)`);
+    if (endPhotos.some((p) => !p)) return toast.error("Toma las 6 fotos de retorno");
+    if (!endSignature) return toast.error("Falta la firma de quien regresa");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/vehicle-logs/${current.id}/finish`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ endKm, endFuel, endOil, endWater, endTires, endPhotos, endSignature, endComment: endComment.trim() || undefined, endLat, endLng }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        toast.success(json.message || "Retorno registrado");
+        await onUpdated(); onClose();
+      } else toast.error(json?.error || "Error");
+    } catch { toast.error("Error de conexión"); } finally { setSaving(false); }
   }
 
-  const isActive = current.status === "EN_USO";
+  function getGps() {
+    if (!navigator.geolocation) return toast.error("GPS no disponible");
+    navigator.geolocation.getCurrentPosition((pos) => { setEndLat(pos.coords.latitude); setEndLng(pos.coords.longitude); toast.success("Ubicación capturada"); }, () => toast.error("No se pudo obtener ubicación"), { enableHighAccuracy: true, timeout: 10000 });
+  }
+
+  const pdfUrl = `/api/vehicle-logs/${current.id}/pdf`;
+  const startImgs: string[] = current.startPhotos || [];
+  const endImgs: string[] = current.endPhotos || [];
 
   return (
-    <Modal isOpen onClose={onClose} title={`Bitácora ${log.plate} - ${log.vehicleType}`} size="lg">
-      <div className="space-y-4 p-1">
-        <div className="flex gap-2">
-          <a href={`/api/vehicle-logs/${log.id}/pdf`} target="_blank" className="text-xs text-gray-800 bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded-lg">
-            <FileText className="w-3 h-3 inline mr-1" /> Ver PDF / Imprimir
+    <Modal isOpen onClose={onClose} title={`Bitácora ${current.plate} · ${current.tripCode || current.vehicleType}`} size="2xl">
+      <div className="space-y-4 p-1 max-h-[78vh] overflow-y-auto">
+        <div className="flex flex-wrap gap-2">
+          <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-100">
+            <FileText className="w-4 h-4" /> Ver PDF
           </a>
-          {isActive && (
-            <button onClick={() => setShowFuel(!showFuel)} className="text-xs text-yellow-900 bg-yellow-100 hover:bg-yellow-200 px-3 py-1.5 rounded-lg">
-              <Fuel className="w-3 h-3 inline mr-1" /> Registrar Gasolina
-            </button>
+          <button
+            type="button"
+            onClick={() => sharePdfWhatsApp(pdfUrl, `uso-vehiculo-${current.plate}-${current.tripCode || current.id}.pdf`, `Uso de vehículo ${current.plate}`, `Bitácora ${current.tripCode || ""} · ${current.responsibleName || ""} · ${current.destination || ""} · ${current.startKm} km`)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-semibold text-white"
+          >
+            <Share2 className="w-4 h-4" /> Compartir PDF por WhatsApp
+          </button>
+          {isActive && mode === "view" && (
+            <>
+              <button type="button" onClick={() => setMode("fuel")} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 px-3 py-2 text-xs font-semibold text-amber-900"><Fuel className="w-4 h-4" /> Registrar combustible</button>
+              <button type="button" onClick={() => { setMode("finish"); setEndKm(String(current.startKm)); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><Check className="w-4 h-4" /> Finalizar uso (retorno)</button>
+            </>
+          )}
+          {mode !== "view" && (
+            <button type="button" onClick={() => setMode("view")} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300"><History className="w-4 h-4" /> Volver al detalle</button>
           )}
         </div>
 
-        <div className="bg-gray-50 rounded-lg p-3 text-sm text-gray-900 dark:text-gray-100">
-          <p><strong>Salida:</strong> {new Date(log.startAt).toLocaleString("es-GT")} · {log.startKm} km</p>
-          <p><strong>Agua:</strong> {log.startWater || "—"} · <strong>Aceite:</strong> {log.startOil || "—"}</p>
-          {(log.fuelEntries || []).map((f: any, i: number) => (
-            <p key={i} className="text-xs text-gray-700 dark:text-gray-300">⛽ Gasolina #{i+1} · {(f.photos || []).length} fotos · {new Date(f.createdAt).toLocaleTimeString("es-GT", {hour:"2-digit",minute:"2-digit"})}</p>
-          ))}
-        </div>
-
-        {showFuel && isActive && (
-          <div className="border rounded-lg p-3 space-y-3">
-            <p className="font-medium text-sm text-gray-700 dark:text-gray-300">Registro de Combustible</p>
+        {mode === "finish" ? (
+          <div className="space-y-4 rounded-xl border border-blue-200 dark:border-blue-800 p-4">
+            <p className="font-semibold text-blue-800 dark:text-blue-200">Finalizar uso · Retorno del vehículo</p>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Input label="Kilometraje final *" type="number" inputMode="numeric" value={endKm} onChange={(e) => setEndKm(e.target.value)} className="h-11 text-base" />
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Combustible</label><select value={endFuel} onChange={(e) => setEndFuel(e.target.value)} className={selectClass}>{FUEL_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aceite</label><select value={endOil} onChange={(e) => setEndOil(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Agua</label><select value={endWater} onChange={(e) => setEndWater(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Llantas</label><select value={endTires} onChange={(e) => setEndTires(e.target.value)} className={selectClass}>{TIRE_STATES.map((x) => <option key={x}>{x}</option>)}</select></div>
+              <div className="flex items-end"><Button type="button" variant="outline" size="sm" onClick={getGps} leftIcon={<MapPin className="h-4 w-4" />}>Capturar GPS {endLat != null ? `(${endLat.toFixed(4)}, ${endLng?.toFixed(4)})` : ""}</Button></div>
+            </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Fotos ({fuelPhotos.length}/4)</label>
-              <div className="grid grid-cols-2 gap-2">
-                {["Tablero antes", "Bomba/Gasolinera", "Factura", "Tablero después"].map((label, i) => (
-                  <button key={label} type="button" onClick={() => uploadCameraPhoto((url) => { const arr = [...fuelPhotos]; arr[i] = url; setFuelPhotos(arr); })}
-                    className={`border-2 border-dashed rounded-lg p-2 text-center text-xs font-medium ${fuelPhotos[i] ? "border-green-600 text-green-700 bg-green-50" : "border-yellow-500 text-yellow-800"}`}>
-                    <Camera className="w-4 h-4 mx-auto mb-1" />{fuelPhotos[i] ? "✅ " + label : label}
-                  </button>
+              <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de retorno (6 obligatorias · solo cámara)</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {END_LABELS.map((label, i) => (
+                  <CameraCaptureButton key={label} label={label} required value={endPhotos[i]} onChange={(v) => setEndPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
                 ))}
               </div>
             </div>
-            <Button onClick={addFuel} className="w-full">Registrar Gasolina</Button>
-          </div>
-        )}
-
-        {isActive && !showFuel && (
-          <div className="border rounded-lg p-3 space-y-3">
-            <p className="font-medium text-sm text-gray-700 dark:text-gray-300">Finalizar Uso (Retorno)</p>
-            <div className="grid grid-cols-3 gap-2">
-              <Input label="KM final" type="number" value={endKm} onChange={(e) => setEndKm(e.target.value)} />
-              <div>
-                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Agua</label>
-                <select value={endWater} onChange={(e) => setEndWater(e.target.value)} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-2 text-sm text-gray-900 dark:text-white">
-                  <option>Normal</option><option>Bajo</option><option>Crítico</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Aceite</label>
-                <select value={endOil} onChange={(e) => setEndOil(e.target.value)} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-2 text-sm text-gray-900 dark:text-white">
-                  <option>Normal</option><option>Bajo</option><option>Crítico</option>
-                </select>
-              </div>
-            </div>
+            <SignaturePad label="Firma de quien regresa el vehículo" required value={endSignature} onChange={setEndSignature} />
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Fotos de retorno ({endPhotos.length}/4)</label>
-              <div className="grid grid-cols-2 gap-2">
-                {["Frontal", "Trasera", "Lateral izq", "Lateral der"].map((label, i) => (
-                  <button key={label} type="button" onClick={() => uploadCameraPhoto((url) => { const arr = [...endPhotos]; arr[i] = url; setEndPhotos(arr); })}
-                    className={`border-2 border-dashed rounded-lg p-2 text-center text-xs ${endPhotos[i] ? "border-green-500 text-green-600" : "border-blue-400 text-blue-600"}`}>
-                    <Camera className="w-4 h-4 mx-auto mb-1" />{endPhotos[i] ? "✅ " + label : label}
-                  </button>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Observaciones de retorno (opcional)</label>
+              <textarea value={endComment} onChange={(e) => setEndComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Estado en que regresa, novedades, daños…" />
+            </div>
+            <Button onClick={finishLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Finalizar uso y generar PDF de retorno</Button>
+          </div>
+        ) : mode === "fuel" ? (
+          <div className="space-y-4 rounded-xl border border-amber-200 dark:border-amber-800 p-4">
+            <p className="font-semibold text-amber-800 dark:text-amber-200">Registrar carga de combustible</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Input label="Km antes" type="number" value={fuelKmBefore} onChange={(e) => setFuelKmBefore(e.target.value)} className="h-11 text-base" />
+              <Input label="Km después" type="number" value={fuelKmAfter} onChange={(e) => setFuelKmAfter(e.target.value)} className="h-11 text-base" />
+              <Input label="Monto (Q)" type="number" step="0.01" value={fuelAmount} onChange={(e) => setFuelAmount(e.target.value)} className="h-11 text-base" />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {FUEL_LABELS.map((label, i) => (
+                <CameraCaptureButton key={label} label={label} required size="sm" value={fuelPhotos[i]} onChange={(v) => setFuelPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
+              ))}
+            </div>
+            <Button onClick={addFuel} isLoading={saving} className="w-full min-h-[48px]" leftIcon={<Fuel className="w-4 h-4" />}>Guardar carga de combustible</Button>
+          </div>
+        ) : (
+          <>
+            <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm space-y-1 bg-gray-50/70 dark:bg-gray-800/40">
+              <p><strong>Salida:</strong> {fmt(current.startAt)} · {current.startKm} km · Combustible {current.startFuel || "—"} · Aceite {current.startOil || "—"} · Agua {current.startWater || "—"} · Llantas {current.startTires || "—"}</p>
+              <p><strong>Responsable:</strong> {current.responsibleName || current.driver?.name || "—"} · <strong>Destino:</strong> {current.destination || "—"}</p>
+              <p><strong>Registró:</strong> {current.driver?.name || "—"}{current.startComment ? ` · Obs: ${current.startComment}` : ""}</p>
+              {current.startSignature && <img src={current.startSignature} alt="Firma salida" className="mt-2 h-24 rounded border bg-white object-contain" />}
+            </div>
+
+            {startImgs.length > 0 && (
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">Fotos de salida</p>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {startImgs.map((p, i) => (
+                    <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
+                      <img src={p} alt={START_LABELS[i]} className="w-full aspect-square object-cover rounded-lg border" />
+                      <span className="block text-[10px] text-center text-gray-400">{START_LABELS[i]}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(current.fuelEntries || []).length > 0 && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-800 p-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-amber-700 mb-2">Cargas de combustible</p>
+                {(current.fuelEntries || []).map((f: any, i: number) => (
+                  <div key={f.id || i} className="text-xs text-gray-600 dark:text-gray-300 py-1 border-b last:border-0">
+                    #{i + 1} · {fmt(f.createdAt)}{f.amount ? ` · Q${f.amount}` : ""}{f.kmBefore ? ` · ${f.kmBefore} km` : ""}{f.kmAfter ? ` → ${f.kmAfter} km` : ""} · {f.photos?.length || f.photoCount || 0} fotos
+                  </div>
                 ))}
               </div>
-            </div>
-            <textarea value={endComment} onChange={(e) => setEndComment(e.target.value)} placeholder="Observación de retorno (opcional)" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white" rows={2} />
-            <Button onClick={finishLog} className="w-full bg-green-600">
-              <Check className="w-4 h-4 mr-1" /> Finalizar Uso
-            </Button>
-          </div>
+            )}
+
+            {current.status === "FINALIZADO" && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-900/10 p-4 text-sm space-y-1">
+                <p><strong>Retorno:</strong> {fmt(current.endAt)} · {current.endKm} km · Recorrido {Math.max(0, Number(current.endKm || 0) - Number(current.startKm))} km</p>
+                <p>Combustible {current.endFuel || "—"} · Aceite {current.endOil || "—"} · Agua {current.endWater || "—"} · Llantas {current.endTires || "—"}</p>
+                {current.endComment && <p><strong>Observaciones:</strong> {current.endComment}</p>}
+                {current.endSignature && <img src={current.endSignature} alt="Firma regreso" className="mt-2 h-24 rounded border bg-white object-contain" />}
+                {endImgs.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2">
+                    {endImgs.map((p, i) => (
+                      <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
+                        <img src={p} alt={END_LABELS[i]} className="w-full aspect-square object-cover rounded-lg border" />
+                        <span className="block text-[10px] text-center text-gray-400">{END_LABELS[i]}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     </Modal>

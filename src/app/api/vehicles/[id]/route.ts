@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateRequest, hasMinRole } from "@/lib/auth";
+import { syncVehicleToSheet } from "@/lib/vehicle-sheets";
 
 export async function GET(
   request: NextRequest,
@@ -76,6 +77,7 @@ export async function PUT(
       type,
       status,
       assignedToId,
+      fleet,
       mileage,
       fuelLevel,
       brand,
@@ -96,6 +98,7 @@ export async function PUT(
     if (type !== undefined) updateData.type = type;
     if (status !== undefined) updateData.status = status;
     if (assignedToId !== undefined) updateData.assignedToId = assignedToId;
+    if (fleet !== undefined) updateData.fleet = String(fleet || "GENERAL").toUpperCase() === "LUXURY" ? "LUXURY" : "GENERAL";
     if (mileage !== undefined) updateData.mileage = mileage;
     if (fuelLevel !== undefined) updateData.fuelLevel = fuelLevel;
     if (brand !== undefined) updateData.brand = brand || null;
@@ -119,6 +122,8 @@ export async function PUT(
         },
       },
     });
+
+    syncVehicleToSheet(vehicle as any).catch(() => {});
 
     await prisma.activity.create({
       data: {
