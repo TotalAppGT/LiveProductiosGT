@@ -1,8 +1,12 @@
-// Compartir un PDF por WhatsApp desde el navegador/PWA.
-// 1) Si el dispositivo soporta Web Share con archivos (móvil/PWA), comparte el PDF directo
-//    (el usuario elige WhatsApp y el grupo o contacto).
-// 2) Si no, abre wa.me con el resumen + enlace del PDF.
-export async function sharePdfWhatsApp(pdfUrl: string, filename: string, title: string, text: string): Promise<boolean> {
+// Compartir un PDF con el menú nativo del dispositivo (Web Share API).
+// En el celular/PWA abre el menú de compartir del sistema y la persona elige
+// a dónde enviarlo (WhatsApp, correo, archivos, etc.). No envía nada por sí solo.
+export async function sharePdfNative(
+  pdfUrl: string,
+  filename: string,
+  title: string,
+  text: string
+): Promise<"shared" | "opened" | "cancelled"> {
   try {
     const res = await fetch(pdfUrl);
     if (!res.ok) throw new Error("pdf");
@@ -10,12 +14,12 @@ export async function sharePdfWhatsApp(pdfUrl: string, filename: string, title: 
     const file = new File([blob], filename, { type: "application/pdf" });
     if (typeof navigator !== "undefined" && (navigator as any).canShare && (navigator as any).canShare({ files: [file] })) {
       await (navigator as any).share({ files: [file], title, text });
-      return true;
+      return "shared";
     }
   } catch (e: any) {
-    if (e?.name === "AbortError") return true;
+    if (e?.name === "AbortError") return "cancelled";
   }
-  const absolute = pdfUrl.startsWith("http") ? pdfUrl : `${window.location.origin}${pdfUrl}`;
-  window.open(`https://wa.me/?text=${encodeURIComponent(`${title}\n${text}\n${absolute}`)}`, "_blank");
-  return true;
+  // Si el dispositivo no soporta compartir archivos, se abre el PDF para verlo/descargarlo.
+  window.open(pdfUrl, "_blank", "noopener");
+  return "opened";
 }

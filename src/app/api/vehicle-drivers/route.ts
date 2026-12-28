@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
     const drivers = await prisma.vehicleDriver.findMany({
       where: includeInactive ? {} : { active: true },
       orderBy: [{ active: "desc" }, { name: "asc" }],
+      include: { user: { select: { id: true, name: true, email: true, role: true, position: true, whatsappNumber: true, phone: true } } },
     });
     return NextResponse.json({ success: true, data: drivers });
   } catch (error) {
@@ -29,20 +30,37 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Solo Dueño, Admin o Jefe pueden registrar pilotos/encargados" }, { status: 403 });
     }
     const body = await request.json().catch(() => ({}));
-    const name = String(body.name || "").trim().replace(/\s+/g, " ").slice(0, 120);
-    if (!name) return NextResponse.json({ success: false, error: "El nombre es requerido" }, { status: 400 });
-    const existing = await prisma.vehicleDriver.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
-    if (existing) {
-      return NextResponse.json({ success: false, error: "Ya existe un responsable con ese nombre" }, { status: 409 });
+    const userId = String(body.userId || "").trim() || null;
+    let name = String(body.name || "").trim().replace(/\s+/g, " ").slice(0, 120);
+    let phone = String(body.phone || "").trim().slice(0, 30) || null;
+    const position = String(body.position || "Chofer").trim().slice(0, 60) || "Chofer";
+
+    if (userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, active: true, phone: true, whatsappNumber: true },
+      });
+      if (!user || !user.active) return NextResponse.json({ success: false, error: "Empleado no encontrado o inactivo" }, { status: 404 });
+      const already = await prisma.vehicleDriver.findFirst({ where: { OR: [{ userId: user.id }, { name: { equals: user.name, mode: "insensitive" } }] } });
+      if (already) return NextResponse.json({ success: false, error: `${user.name} ya está registrado como piloto / responsable` }, { status: 409 });
+      name = name || user.name;
+      phone = phone || user.whatsappNumber || user.phone || null;
+    } else {
+      if (!name) return NextResponse.json({ success: false, error: "Selecciona un empleado o escribe el nombre" }, { status: 400 });
+      const existing = await prisma.vehicleDriver.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
+      if (existing) return NextResponse.json({ success: false, error: "Ya existe un responsable con ese nombre" }, { status: 409 });
     }
+
     const driver = await prisma.vehicleDriver.create({
       data: {
+        userId,
         name,
-        position: String(body.position || "Chofer").trim().slice(0, 60) || "Chofer",
-        phone: String(body.phone || "").trim().slice(0, 30) || null,
+        position,
+        phone,
         active: body.active !== false,
         notes: String(body.notes || "").trim().slice(0, 500) || null,
       },
+      include: { user: { select: { id: true, name: true, email: true, role: true, position: true } } },
     });
     syncDriverToSheet(driver).catch(() => {});
     return NextResponse.json({ success: true, data: driver, message: "Responsable registrado" }, { status: 201 });

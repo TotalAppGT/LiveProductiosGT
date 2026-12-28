@@ -181,6 +181,24 @@ export async function syncDriverToSheet(driver: { name: string; position?: strin
   } catch (e) { console.error("syncDriverToSheet:", e); }
 }
 
+// Al quitar un piloto, en la hoja solo se marca Activo = NO (no se borra la fila para conservar historial).
+export async function updateDriverActiveInSheet(name: string, active: boolean) {
+  try {
+    const rows = await getSheetRows("Responsables");
+    const target = String(name || "").trim().toLowerCase();
+    let rowIndex = -1;
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i]?.[0] ?? "").trim().toLowerCase() === target) { rowIndex = i + 1; break; }
+    }
+    if (rowIndex > 0) {
+      await sheetsFetch(`/values:batchUpdate`, {
+        method: "POST",
+        body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: [{ range: `Responsables!D${rowIndex}`, values: [[active ? "SI" : "NO"]] }] }),
+      });
+    }
+  } catch (e) { console.error("updateDriverActiveInSheet:", e); }
+}
+
 export async function appendVehicleLogStartToSheet(log: any) {
   try {
     const p = gtDateTimeParts(new Date(log.startAt || Date.now()));

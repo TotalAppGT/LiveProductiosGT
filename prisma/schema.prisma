@@ -221,6 +221,7 @@ model User {
   createdOrders     Order[]        @relation("OrderCreator")
   createdTemplates  OrderTemplate[] @relation("OrderTemplateCreator")
   vehicleLogs       VehicleLog[]   @relation("VehicleLogDriver")
+  vehicleDriverProfile VehicleDriver?
   vehicleInspections VehicleInspection[] @relation("VehicleInspectionInspector")
   luxuryTripsCreated LuxuryTrip[]        @relation("LuxuryTripCreator")
   createdReports    Report[]       @relation("ReportCreator")
@@ -603,6 +604,8 @@ model Vehicle {
 // Responsables / pilotos / choferes de la flota (hoja "Responsables").
 model VehicleDriver {
   id        String   @id @default(cuid())
+  userId    String?  @unique
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   name      String
   position  String   @default("Chofer") // Chofer | Piloto | Piloto VIP | Encargado
   phone     String?

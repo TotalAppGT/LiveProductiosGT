@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import CameraCaptureButton from "@/components/vehicles/CameraCaptureButton";
 import SignaturePad from "@/components/vehicles/SignaturePad";
-import { sharePdfWhatsApp } from "@/lib/share-pdf";
+import { sharePdfNative } from "@/lib/share-pdf";
 
 const START_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
 const END_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
@@ -354,10 +354,10 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
           </a>
           <button
             type="button"
-            onClick={() => sharePdfWhatsApp(pdfUrl, `uso-vehiculo-${current.plate}-${current.tripCode || current.id}.pdf`, `Uso de vehículo ${current.plate}`, `Bitácora ${current.tripCode || ""} · ${current.responsibleName || ""} · ${current.destination || ""} · ${current.startKm} km`)}
+            onClick={() => sharePdfNative(pdfUrl, `uso-vehiculo-${current.plate}-${current.tripCode || current.id}.pdf`, `Uso de vehículo ${current.plate}`, `Bitácora ${current.tripCode || ""} · ${current.responsibleName || ""} · ${current.destination || ""} · ${current.startKm} km`)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-semibold text-white"
           >
-            <Share2 className="w-4 h-4" /> Compartir PDF por WhatsApp
+            <Share2 className="w-4 h-4" /> Compartir PDF
           </button>
           {isActive && mode === "view" && (
             <>
@@ -369,6 +369,16 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
             <button type="button" onClick={() => setMode("view")} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300"><History className="w-4 h-4" /> Volver al detalle</button>
           )}
         </div>
+
+        {mode === "view" && (
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1">📄 PDF generado</p>
+            <div className="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden bg-gray-100 dark:bg-gray-800">
+              <iframe src={pdfUrl} title="Vista previa PDF bitácora de uso" className="w-full h-[420px] bg-white" />
+            </div>
+            <p className="text-[11px] text-gray-400 mt-1">Puedes verlo aquí mismo o tocar “Compartir PDF” para enviarlo con el menú nativo del teléfono (eliges WhatsApp, contacto o grupo).</p>
+          </div>
+        )}
 
         {mode === "finish" ? (
           <div className="space-y-4 rounded-xl border border-blue-200 dark:border-blue-800 p-4">

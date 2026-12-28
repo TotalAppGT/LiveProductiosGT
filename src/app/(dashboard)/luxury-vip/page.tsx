@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import SignaturePad from "@/components/vehicles/SignaturePad";
-import { sharePdfWhatsApp } from "@/lib/share-pdf";
+import { sharePdfNative } from "@/lib/share-pdf";
 
 const selectClass = "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white";
 const FUEL_LEVELS = ["Lleno", "3/4", "1/2", "1/4", "Reserva"];
@@ -246,7 +246,7 @@ function LuxuryTripDetailModal({ trip, token, onClose, onUpdated, onReload }: { 
           <>
             <div className="flex flex-wrap gap-2">
               <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-100"><FileText className="w-4 h-4" /> Ver PDF</a>
-              <button type="button" onClick={() => sharePdfWhatsApp(pdfUrl, `luxury-${t.plate}-${t.code || t.id}.pdf`, `Luxury VIP ${t.plate}`, `Viaje ${t.code} · ${t.clientName} · Piloto ${t.pilotName}`)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-semibold text-white"><Share2 className="w-4 h-4" /> Compartir PDF por WhatsApp</button>
+              <button type="button" onClick={() => sharePdfNative(pdfUrl, `luxury-${t.plate}-${t.code || t.id}.pdf`, `Luxury VIP ${t.plate}`, `Viaje ${t.code} · ${t.clientName} · Piloto ${t.pilotName}`)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-semibold text-white"><Share2 className="w-4 h-4" /> Compartir PDF</button>
               {isOpen && mode === "view" && (
                 <>
                   <button type="button" onClick={() => setMode("stop")} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-100 px-3 py-2 text-xs font-semibold text-blue-800"><MapPin className="w-4 h-4" /> Agregar parada</button>
