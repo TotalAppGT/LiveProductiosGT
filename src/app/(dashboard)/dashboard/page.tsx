@@ -367,7 +367,7 @@ export default function DashboardPage() {
       subText: stats ? `${stats.personalCompliance}% del total` : "0% del total",
     },
     {
-      label: "Eventos Esta Semana",
+      label: "Eventos esta semana",
       value: stats?.eventsThisWeek ?? 0,
       icon: Calendar,
       color: "text-blue-400",
