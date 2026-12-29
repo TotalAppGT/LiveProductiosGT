@@ -57,6 +57,7 @@ export default function Inspeccion360Page() {
   const [active, setActive] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [vehicleFilter, setVehicleFilter] = useState("");
 
   // Formulario
   const [vehicleId, setVehicleId] = useState("");
@@ -70,9 +71,9 @@ export default function Inspeccion360Page() {
   const [lat, setLat] = useState<number | null>(null);
   const [lng, setLng] = useState<number | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts?: { silent?: boolean }) => {
     if (!token) return;
-    setLoading(true);
+    if (!opts?.silent) setLoading(true);
     try {
       const [iRes, vRes, dRes] = await Promise.all([
         fetch("/api/vehicle-inspections", { headers: { Authorization: `Bearer ${token}` } }),
@@ -83,7 +84,7 @@ export default function Inspeccion360Page() {
       if (iJson.success) setInspections(iJson.data || []);
       if (vJson.success) setVehicles(vJson.data || []);
       if (dJson.success) setDrivers(dJson.data || []);
-    } catch { toast.error("Error al cargar inspecciones"); } finally { setLoading(false); }
+    } catch { toast.error("Error al cargar inspecciones"); } finally { if (!opts?.silent) setLoading(false); }
   }, [token]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -132,7 +133,13 @@ export default function Inspeccion360Page() {
     if (!v) return toast.error("Selecciona el vehículo");
     if (!responsibleName) return toast.error("Selecciona el responsable / piloto");
     if (!km || Number(km) < 0) return toast.error("Ingresa el kilometraje");
+    const missingNote = INSPECTION_ITEMS.find((it) => {
+      const st = checklist[it.key]?.status || "OK";
+      return st !== "OK" && !(checklist[it.key]?.note || "").trim();
+    });
+    if (missingNote) return toast.error(`Describe la observación o problema de "${missingNote.label}"`);
     if (photos.some((p) => !p)) return toast.error("Toma las 6 fotos de la inspección");
+    if (!signature) return toast.error("Falta la firma del responsable de la inspección");
     setSaving(true);
     try {
       const res = await fetch("/api/vehicle-inspections", {
@@ -149,7 +156,7 @@ export default function Inspeccion360Page() {
       toast.success(json.message || "Inspección 360 registrada");
       setShowNew(false);
       resetForm();
-      await fetchData();
+      await fetchData({ silent: true });
       if (json.data?.id) openDetail({ id: json.data.id });
     } catch { toast.error("Error de conexión"); } finally { setSaving(false); }
   }
@@ -162,7 +169,13 @@ export default function Inspeccion360Page() {
       .catch(() => setActive(row));
   }
 
+  const inspectionPlates = useMemo(
+    () => Array.from(new Set(inspections.map((i) => String(i.plate || "").toUpperCase()).filter(Boolean))).sort(),
+    [inspections]
+  );
+
   const filtered = inspections.filter((i) => {
+    if (vehicleFilter && String(i.plate || "").toUpperCase() !== vehicleFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return [i.plate, i.vehicleName, i.code, i.responsibleName, i.semaforo, i.criticos].filter(Boolean).join(" ").toLowerCase().includes(q);
@@ -180,7 +193,13 @@ export default function Inspeccion360Page() {
         <Button onClick={() => { resetForm(); setShowNew(true); }} leftIcon={<Plus className="w-4 h-4" />}>Nueva inspección 360</Button>
       </div>
 
-      <input placeholder="Buscar por placa, vehículo, responsable, código, semáforo…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full mb-4 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white" />
+      <div className="flex flex-col sm:flex-row gap-3 mb-4">
+        <input placeholder="Buscar por placa, vehículo, responsable, código, semáforo…" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white" />
+        <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)} className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white">
+          <option value="">Todos los vehículos</option>
+          {inspectionPlates.map((plate) => <option key={plate} value={plate}>{plate}</option>)}
+        </select>
+      </div>
 
       <div className="grid gap-3">
         {filtered.map((i) => (
@@ -305,7 +324,13 @@ export default function Inspeccion360Page() {
             <textarea value={observaciones} onChange={(e) => setObservaciones(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Ej: lateral izquierdo con rayón, direccional delantera izquierda no funciona…" />
           </div>
 
-          <SignaturePad label="Firma del responsable de la inspección (opcional)" value={signature} onChange={setSignature} hint="Opcional: firma de quien realiza la inspección." />
+          <SignaturePad label="Firma del responsable de la inspección *" required value={signature} onChange={setSignature} hint="Firma de quien realiza la inspección." />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
+            <span>Checklist: <strong>{evaluation.ok}/{evaluation.total} bien</strong> · {evaluation.observaciones} observación(es) · {evaluation.criticosCount} crítico(s)</span>
+            <span>Fotos: <strong>{photos.filter(Boolean).length}/6</strong></span>
+            <span>Firma: <strong>{signature ? "Lista" : "Pendiente"}</strong></span>
+          </div>
 
           <Button onClick={saveInspection} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Guardar inspección 360 y generar PDF</Button>
         </div>
@@ -335,6 +360,9 @@ function InspectionDetailModal({ insp, onClose }: { insp: any; onClose: () => vo
           <>
             <div className="flex flex-wrap gap-2">
               <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 px-3 py-2 text-xs font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-100"><FileText className="w-4 h-4" /> Ver PDF</a>
+              {insp.pdfReportId && (
+                <a href={`/api/reports/${insp.pdfReportId}/pdf`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-3 py-2 text-xs font-semibold text-blue-700"><FileText className="w-4 h-4" /> PDF archivado</a>
+              )}
               <button type="button" onClick={() => sharePdfNative(pdfUrl, `inspeccion-360-${insp.plate}-${insp.code || insp.id}.pdf`, `Inspección 360 ${insp.plate}`, `Inspección ${insp.code} · ${insp.score}% · Semáforo ${insp.semaforo} · ${insp.responsibleName || ""}`)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-2 text-xs font-semibold text-white"><Share2 className="w-4 h-4" /> Compartir PDF</button>
             </div>
             <div>

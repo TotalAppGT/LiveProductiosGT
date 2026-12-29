@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateVehicleLogPdf } from "@/lib/vehicle-log-pdf";
+import { generateInspection360Pdf } from "@/lib/inspection-360-pdf";
 
 export async function GET(
   request: NextRequest,
@@ -25,11 +26,11 @@ export async function GET(
       });
     }
 
-    // Si no está guardado, generarlo on-demand (vehicle log)
-    if (report.resourceType === "vehicle_log") {
+    // Si no está guardado, generarlo on-demand (bitácora de uso o inspección 360)
+    if (report.resourceType === "vehicle_log" || report.resourceType === "vehicle_log_start" || report.resourceType === "vehicle_log_finish") {
       const log = await prisma.vehicleLog.findUnique({
         where: { id: report.resourceId },
-        include: { driver: { select: { name: true } }, fuelEntries: true },
+        include: { driver: { select: { name: true } }, fuelEntries: { orderBy: { createdAt: "asc" } } },
       });
       if (log) {
         const buffer = await generateVehicleLogPdf(log);
@@ -37,6 +38,22 @@ export async function GET(
           headers: {
             "Content-Type": "application/pdf",
             "Content-Disposition": `inline; filename="uso-vehiculo-${log.plate}.pdf"`,
+          },
+        });
+      }
+    }
+
+    if (report.resourceType === "vehicle_inspection") {
+      const insp = await prisma.vehicleInspection.findUnique({
+        where: { id: report.resourceId },
+        include: { inspector: { select: { name: true } } },
+      });
+      if (insp) {
+        const buffer = await generateInspection360Pdf(insp);
+        return new NextResponse(new Uint8Array(buffer), {
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `inline; filename="inspeccion-360-${insp.plate}-${insp.code}.pdf"`,
           },
         });
       }

@@ -38,7 +38,8 @@ export default function ReportesPage() {
 
   function printUrl(report: any): string {
     if (report.pdfData) return `/api/reports/${report.id}/pdf`;
-    if (report.resourceType === "vehicle_log") return `/api/vehicle-logs/${report.resourceId}/pdf`;
+    if (report.resourceType === "vehicle_log" || report.resourceType === "vehicle_log_start" || report.resourceType === "vehicle_log_finish") return `/api/vehicle-logs/${report.resourceId}/pdf`;
+    if (report.resourceType === "vehicle_inspection") return `/api/vehicle-inspections/${report.resourceId}/pdf`;
     if (report.resourceType === "order") return `/api/orders/${report.resourceId}/print`;
     return "#";
   }

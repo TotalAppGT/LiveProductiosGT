@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
       const { startPhotos, endPhotos, fuelEntries, startSignature, endSignature, ...rest } = log;
       return {
         ...rest,
+        kmRecorridos: log.status === "FINALIZADO" && log.endKm != null ? Math.max(0, log.endKm - log.startKm) : null,
         startPhotoCount: startPhotos?.length || 0,
         endPhotoCount: endPhotos?.length || 0,
         hasStartSignature: !!startSignature,

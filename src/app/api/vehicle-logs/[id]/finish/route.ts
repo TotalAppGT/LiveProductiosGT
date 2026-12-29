@@ -108,10 +108,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { endPhotos: _ep, startPhotos: _sp, endSignature: _es, startSignature: _ss, ...rest } = log;
     return NextResponse.json({
       success: true,
-      data: { ...rest, endPhotoCount: endPhotos.length, hasEndSignature: true },
+      data: {
+        ...rest,
+        kmRecorridos: Math.max(0, Number(log.endKm || 0) - Number(log.startKm || 0)),
+        endPhotoCount: endPhotos.length,
+        hasEndSignature: true,
+      },
       reportId: report.id,
       endCode,
-      message: `Retorno registrado (${endCode})`,
+      message: `Retorno registrado (${endCode}) · ${Math.max(0, Number(log.endKm || 0) - Number(log.startKm || 0))} km recorridos`,
     });
   } catch (error) {
     console.error("Error en finish:", error);

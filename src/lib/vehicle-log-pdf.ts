@@ -73,7 +73,7 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
     const retorno: [string, string][] = [
       ["Fecha de retorno", `${fmtGtDate(log.endAt)} · ${fmtGtTime(log.endAt)}`],
       ["Kilometraje final", `${log.endKm} km`],
-      ["Recorrido total", `${kmRec} km`],
+      ["Kilómetros recorridos", `${kmRec} km`],
       ["Duración", durationText(log.startAt, log.endAt)],
       ["Combustible", log.endFuel || "—"],
       ["Aceite", log.endOil || "—"],
@@ -82,6 +82,14 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
     ];
     if (log.endLat != null || log.endLng != null) retorno.push(["GPS retorno", `${log.endLat ?? ""}, ${log.endLng ?? ""}`]);
     fleetKeyValue(doc, retorno, { columns: 2, labelW: 108 });
+    const totalW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    doc.font("Helvetica-Oblique").fontSize(7.4).fillColor(FLEET.muted).text(
+      `Kilómetros recorridos calculados automáticamente: kilometraje final (${log.endKm} km) - kilometraje de salida (${log.startKm} km) = ${kmRec} km.`,
+      doc.page.margins.left,
+      doc.y,
+      { width: totalW }
+    );
+    doc.y += 4;
     if (log.endComment) {
       fleetNote(doc, log.endComment, { title: "Observaciones de retorno", bg: FLEET.amberSoft, border: "#fcd34d" });
     }

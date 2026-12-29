@@ -25,6 +25,12 @@ function fmt(value?: string | null) {
   return new Date(value).toLocaleString("es-GT", { timeZone: "America/Guatemala", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function kmRecorridos(log: any): number | null {
+  if (log.status !== "FINALIZADO" || log.endKm == null) return null;
+  if (log.kmRecorridos != null && Number.isFinite(Number(log.kmRecorridos))) return Number(log.kmRecorridos);
+  return Math.max(0, Number(log.endKm) - Number(log.startKm || 0));
+}
+
 
 
 export default function BitacoraVehiculosPage() {
@@ -54,9 +60,9 @@ export default function BitacoraVehiculosPage() {
   const [startLat, setStartLat] = useState<number | null>(null);
   const [startLng, setStartLng] = useState<number | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts?: { silent?: boolean }) => {
     if (!token) return;
-    setLoading(true);
+    if (!opts?.silent) setLoading(true);
     try {
       const [lRes, vRes, dRes] = await Promise.all([
         fetch("/api/vehicle-logs", { headers: { Authorization: `Bearer ${token}` } }),
@@ -70,7 +76,7 @@ export default function BitacoraVehiculosPage() {
     } catch {
       toast.error("Error al cargar bitácoras");
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [token]);
 
@@ -80,6 +86,16 @@ export default function BitacoraVehiculosPage() {
     () => vehicles.filter((v) => String(v.fleet || "GENERAL").toUpperCase() !== "LUXURY"),
     [vehicles]
   );
+
+  const logVehicles = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const v of generalVehicles) map.set(String(v.plate || "").toUpperCase(), v.name || v.type || "Vehículo");
+    for (const l of logs) {
+      const plate = String(l.plate || "").toUpperCase();
+      if (plate && !map.has(plate)) map.set(plate, l.vehicleType || "Vehículo");
+    }
+    return Array.from(map.entries()).map(([plate, name]) => ({ plate, name })).filter((x) => x.plate);
+  }, [generalVehicles, logs]);
 
   function openDetail(log: any) {
     setActiveLog({ ...log, _loading: true });
@@ -142,7 +158,7 @@ export default function BitacoraVehiculosPage() {
   }
 
   const filteredLogs = logs.filter((l) => {
-    if (vehicleFilter && l.vehicleId !== vehicleFilter) return false;
+    if (vehicleFilter && String(l.plate || "").toUpperCase() !== vehicleFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       const hay = [l.plate, l.vehicleType, l.responsibleName, l.destination, l.tripCode, l.driver?.name].filter(Boolean).join(" ").toLowerCase();
@@ -160,7 +176,7 @@ export default function BitacoraVehiculosPage() {
       <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2"><Truck className="w-6 h-6" /> Bitácora de Uso de Vehículos</h1>
-          <p className="text-sm text-gray-500">Salida y regreso con fotos tomadas desde la cámara, firma digital, GPS y PDF para WhatsApp.</p>
+          <p className="text-sm text-gray-500">Salida y regreso con fotos desde la cámara, firma digital, GPS y PDF. Los kilómetros recorridos se calculan automáticamente.</p>
         </div>
         <Button onClick={() => { resetStart(); setShowStart(true); }} leftIcon={<Plus className="w-4 h-4" />}>Iniciar uso (salida)</Button>
       </div>
@@ -169,7 +185,7 @@ export default function BitacoraVehiculosPage() {
         <input placeholder="Buscar por placa, responsable, destino, código…" value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white" />
         <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)} className="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white">
           <option value="">Todos los vehículos</option>
-          {generalVehicles.map((v: any) => <option key={v.id} value={v.id}>{v.plate} - {v.name}</option>)}
+          {logVehicles.map((v) => <option key={v.plate} value={v.plate}>{v.plate} - {v.name}</option>)}
         </select>
       </div>
 
@@ -193,7 +209,9 @@ export default function BitacoraVehiculosPage() {
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
                   Salida: {fmt(log.startAt)} · {log.startKm} km
-                  {log.status === "FINALIZADO" && log.endKm != null ? ` · Regreso: ${fmt(log.endAt)} · ${log.endKm} km (${Math.max(0, Number(log.endKm) - Number(log.startKm))} km)` : " · Esperando cierre al volver"}
+                  {log.status === "FINALIZADO" && log.endKm != null
+                    ? ` · Regreso: ${fmt(log.endAt)} · ${log.endKm} km · Recorrido: ${kmRecorridos(log) ?? 0} km`
+                    : " · Esperando cierre al volver"}
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
                   {((log.startPhotoCount || 0) + (log.endPhotoCount || 0))} fotos
@@ -251,7 +269,7 @@ export default function BitacoraVehiculosPage() {
 
           <div className="grid gap-3 sm:grid-cols-3">
             <Input label="Destino *" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="Ej: Hotel Camino Real, Taller…" className="h-11 text-base" />
-            <Input label="Kilometraje salida *" type="number" inputMode="numeric" value={startKm} onChange={(e) => setStartKm(e.target.value)} className="h-11 text-base" />
+            <Input label="Kilometraje salida *" type="number" inputMode="numeric" value={startKm} onChange={(e) => setStartKm(e.target.value)} placeholder="Ej: 32100" className="h-11 text-base" />
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Combustible salida</label>
               <select value={startFuel} onChange={(e) => setStartFuel(e.target.value)} className={selectClass}>{FUEL_LEVELS.map((x) => <option key={x}>{x}</option>)}</select>
@@ -285,18 +303,30 @@ export default function BitacoraVehiculosPage() {
             <textarea value={startComment} onChange={(e) => setStartComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Ej: se entrega con cables, herramientas, estado general…" />
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
+            <span>Fotos de salida: <strong>{startPhotos.filter(Boolean).length}/6</strong></span>
+            <span>Firma de salida: <strong>{startSignature ? "Lista" : "Pendiente"}</strong></span>
+            <span>Kilometraje inicial: <strong>{startKm ? `${startKm} km` : "—"}</strong></span>
+          </div>
+
           <Button onClick={startLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Registrar salida y generar PDF</Button>
         </div>
       </Modal>
 
       {activeLog && (
-        <VehicleLogDetailModal log={activeLog} token={token || ""} onClose={() => setActiveLog(null)} onUpdated={async () => { await fetchData(); }} onReload={() => openDetail(activeLog)} />
+        <VehicleLogDetailModal
+          key={`${activeLog.id}-${activeLog.status}`}
+          log={activeLog}
+          token={token || ""}
+          onClose={() => setActiveLog(null)}
+          onFinished={async (id) => { await fetchData({ silent: true }); openDetail({ id }); }}
+        />
       )}
     </div>
   );
 }
 
-function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { log: any; token: string; onClose: () => void; onUpdated: () => Promise<void>; onReload: () => void }) {
+function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; token: string; onClose: () => void; onFinished: (id: string) => Promise<void> }) {
   const current = log;
   const isActive = current.status === "EN_USO";
   const [mode, setMode] = useState<"view" | "finish">("view");
@@ -314,8 +344,21 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
   const [endLat, setEndLat] = useState<number | null>(null);
   const [endLng, setEndLng] = useState<number | null>(null);
 
+  const startKmNum = Number(current.startKm || 0);
+  const endKmNum = Number(endKm);
+  const kmPreview = endKm && Number.isFinite(endKmNum) && endKmNum >= startKmNum ? endKmNum - startKmNum : null;
+  const kmInvalid = !!endKm && Number.isFinite(endKmNum) && endKmNum < startKmNum;
+
+  if (current._loading) {
+    return (
+      <Modal isOpen onClose={onClose} title={`Bitácora ${current.plate || ""}`} size="2xl">
+        <div className="p-8 text-center text-gray-500 flex items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Cargando bitácora…</div>
+      </Modal>
+    );
+  }
+
   async function finishLog() {
-    if (!endKm || Number(endKm) < Number(current.startKm)) return toast.error(`Ingresa el kilometraje final (mínimo ${current.startKm} km)`);
+    if (!endKm || Number(endKm) < startKmNum) return toast.error(`Ingresa el kilometraje final (mínimo ${current.startKm} km)`);
     if (endPhotos.some((p) => !p)) return toast.error("Toma las 6 fotos de retorno");
     if (!endSignature) return toast.error("Falta la firma de quien regresa");
     setSaving(true);
@@ -327,7 +370,8 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         toast.success(json.message || "Retorno registrado");
-        await onUpdated(); onClose();
+        setMode("view");
+        await onFinished(current.id);
       } else toast.error(json?.error || "Error");
     } catch { toast.error("Error de conexión"); } finally { setSaving(false); }
   }
@@ -356,12 +400,28 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
             <Share2 className="w-4 h-4" /> Compartir PDF
           </button>
           {isActive && mode === "view" && (
-            <button type="button" onClick={() => { setMode("finish"); setEndKm(String(current.startKm)); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><Check className="w-4 h-4" /> Cerrar bitácora (regreso)</button>
+            <button type="button" onClick={() => { setMode("finish"); setEndKm(""); }} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><Check className="w-4 h-4" /> Cerrar bitácora (regreso)</button>
           )}
           {mode !== "view" && (
             <button type="button" onClick={() => setMode("view")} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300"><History className="w-4 h-4" /> Volver al detalle</button>
           )}
         </div>
+
+        {(current.startReportId || current.endReportId) && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-semibold text-gray-500 uppercase tracking-wide">PDF archivados:</span>
+            {current.startReportId && (
+              <a href={`/api/reports/${current.startReportId}/pdf`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 font-semibold text-blue-700 hover:bg-blue-100">
+                <FileText className="w-3.5 h-3.5" /> Salida
+              </a>
+            )}
+            {current.endReportId && (
+              <a href={`/api/reports/${current.endReportId}/pdf`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-100">
+                <FileText className="w-3.5 h-3.5" /> Final
+              </a>
+            )}
+          </div>
+        )}
 
         {mode === "view" && (
           <div>
@@ -377,10 +437,17 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
           <div className="space-y-4 rounded-xl border border-blue-200 dark:border-blue-800 p-4">
             <p className="font-semibold text-blue-800 dark:text-blue-200">Finalizar uso · Retorno del vehículo</p>
             <div className="grid gap-3 sm:grid-cols-4">
-              <Input label="Kilometraje final *" type="number" inputMode="numeric" value={endKm} onChange={(e) => setEndKm(e.target.value)} className="h-11 text-base" />
+              <Input label="Kilometraje final *" type="number" inputMode="numeric" value={endKm} onChange={(e) => setEndKm(e.target.value)} placeholder={`Mín. ${current.startKm} km`} className="h-11 text-base" />
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Combustible</label><select value={endFuel} onChange={(e) => setEndFuel(e.target.value)} className={selectClass}>{FUEL_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aceite</label><select value={endOil} onChange={(e) => setEndOil(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Agua</label><select value={endWater} onChange={(e) => setEndWater(e.target.value)} className={selectClass}>{FLUID_LEVELS.map((x) => <option key={x}>{x}</option>)}</select></div>
+            </div>
+            <div className={`rounded-xl border p-3 text-sm ${kmInvalid ? "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300" : "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200"}`}>
+              <p className="font-semibold">Kilometraje inicial: {current.startKm} km · Kilometraje final: {endKm || "—"} km</p>
+              <p className="text-base font-bold mt-0.5">
+                Kilómetros recorridos: {kmInvalid ? `debe ser mayor o igual a ${current.startKm} km` : kmPreview != null ? `${kmPreview} km` : "—"}
+              </p>
+              <p className="text-[11px] opacity-75">Se calcula automáticamente: kilometraje final - kilometraje inicial.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Llantas</label><select value={endTires} onChange={(e) => setEndTires(e.target.value)} className={selectClass}>{TIRE_STATES.map((x) => <option key={x}>{x}</option>)}</select></div>
@@ -398,6 +465,11 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Observaciones de retorno (opcional)</label>
               <textarea value={endComment} onChange={(e) => setEndComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Estado en que regresa, novedades, daños…" />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
+              <span>Fotos de retorno: <strong>{endPhotos.filter(Boolean).length}/6</strong></span>
+              <span>Firma de regreso: <strong>{endSignature ? "Lista" : "Pendiente"}</strong></span>
+              <span>Km recorridos: <strong>{kmPreview != null ? `${kmPreview} km` : "—"}</strong></span>
             </div>
             <Button onClick={finishLog} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Cerrar bitácora al volver y generar PDF final</Button>
           </div>
@@ -426,7 +498,7 @@ function VehicleLogDetailModal({ log, token, onClose, onUpdated, onReload }: { l
 
             {current.status === "FINALIZADO" && (
               <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-900/10 p-4 text-sm space-y-1">
-                <p><strong>Retorno:</strong> {fmt(current.endAt)} · {current.endKm} km · Recorrido {Math.max(0, Number(current.endKm || 0) - Number(current.startKm))} km</p>
+                <p><strong>Retorno:</strong> {fmt(current.endAt)} · {current.endKm} km · Kilómetros recorridos: <strong>{kmRecorridos(current) ?? 0} km</strong> <span className="text-xs opacity-70">(calculado automáticamente)</span></p>
                 <p>Combustible {current.endFuel || "—"} · Aceite {current.endOil || "—"} · Agua {current.endWater || "—"} · Llantas {current.endTires || "—"}</p>
                 {current.endComment && <p><strong>Observaciones:</strong> {current.endComment}</p>}
                 {current.endSignature && <img src={current.endSignature} alt="Firma regreso" className="mt-2 h-24 rounded border bg-white object-contain" />}

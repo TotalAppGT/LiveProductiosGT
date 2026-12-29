@@ -63,6 +63,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Completa el checklist de inspección 360" }, { status: 400 });
     }
 
+    const incomplete = detail.find((d) => d.status !== "OK" && !d.note);
+    if (incomplete) {
+      return NextResponse.json(
+        { success: false, error: `Describe la observación o problema de "${incomplete.label}"` },
+        { status: 400 }
+      );
+    }
+    if (!signature || !signature.startsWith("data:image")) {
+      return NextResponse.json(
+        { success: false, error: "La firma del responsable de la inspección es requerida" },
+        { status: 400 }
+      );
+    }
+
     const evaluation = evaluateInspection(detail);
     const code = makeCode("IN");
     let insp: any = await prisma.vehicleInspection.create({
