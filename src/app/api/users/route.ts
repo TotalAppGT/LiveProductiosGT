@@ -4,6 +4,7 @@ import { authenticateRequest, hasMinRole } from "@/lib/auth";
 import type { Role } from "@prisma/client";
 import { normalizeGTPhone } from "@/lib/phone";
 import { ensurePilotDriverForUser } from "@/lib/pilot-sync";
+import { isModuleAllowedForRole, parseModules, serializeModules } from "@/lib/access-modules";
 
 export async function GET(request: NextRequest) {
   try {
@@ -166,13 +167,11 @@ export async function POST(request: NextRequest) {
     }
 
     const pilot = !!isPilot;
-    let modulesValue = Array.isArray(modules) ? modules.join(",") : (modules || "");
-    if (pilot && modulesValue.trim() !== "") {
-      const set = new Set(modulesValue.split(",").map((m: string) => m.trim()).filter(Boolean));
-      set.add("dashboard");
-      set.add("tareas");
-      modulesValue = Array.from(set).join(",");
-    }
+    const roleValue = role || "EMPLEADO";
+    let moduleList = parseModules(Array.isArray(modules) ? modules.join(",") : (modules || ""))
+      .filter((id) => isModuleAllowedForRole(id, roleValue));
+    if (pilot) moduleList = Array.from(new Set([...moduleList, "dashboard", "tareas"]));
+    const modulesValue = serializeModules(moduleList);
 
     const user = await prisma.user.create({
       data: {
@@ -180,7 +179,7 @@ export async function POST(request: NextRequest) {
         email: finalEmail,
         password: hashedPassword,
         phone: normalizedPhone,
-        role: role || "EMPLEADO",
+        role: roleValue,
         isPilot: pilot,
         whatsappNumber: normalizedWhatsapp,
         tenantId: tenantId || null,

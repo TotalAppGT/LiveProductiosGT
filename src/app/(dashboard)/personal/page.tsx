@@ -36,6 +36,14 @@ import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { cn, formatCurrency } from "@/lib/utils";
 import { normalizeGTPhone } from "@/lib/phone";
+import {
+  ACCESS_MODULE_GROUPS,
+  allModuleIdsForRole,
+  isManagerRole,
+  isModuleAllowedForRole,
+  parseModules,
+  serializeModules,
+} from "@/lib/access-modules";
 import type { User, ApiResponse, PaginatedResponse, UserRole } from "@/types";
 
 interface WorkerStats {
@@ -641,22 +649,88 @@ export default function PersonalPage() {
   );
 }
 
-const MODULE_OPTIONS = [
-  { value: "dashboard", label: "Dashboard" },
-  { value: "tareas", label: "Tareas" },
-  { value: "cumplimiento", label: "Cumplimiento" },
-  { value: "monitoreo", label: "Monitoreo" },
-  { value: "bitacora", label: "Bitácora" },
-  { value: "eventos", label: "Eventos" },
-  { value: "inventario", label: "Inventario" },
-  { value: "personal", label: "Personal" },
-  { value: "cobros", label: "Cobros" },
-  { value: "pedidos", label: "Pedidos" },
-  { value: "taller", label: "Taller" },
-  { value: "notificaciones", label: "Notificaciones" },
-  { value: "reportes", label: "Reportes" },
-  { value: "admin", label: "Admin" },
-];
+function ModulePermissions({
+  role,
+  selected,
+  onChange,
+}: {
+  role: string;
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const allowedIds = allModuleIdsForRole(role);
+  const toggle = (id: string) => {
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  };
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Permisos de módulos <span className="font-normal text-xs text-gray-400">(qué puede ingresar o ver)</span>
+        </label>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChange(Array.from(new Set([...selected, ...allowedIds])))}
+            className="rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-1 text-[11px] font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+          >
+            Seleccionar todos
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(selected.filter((id) => !allowedIds.includes(id)))}
+            className="rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-1 text-[11px] font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+          >
+            Limpiar
+          </button>
+        </div>
+      </div>
+      <div className="space-y-2 max-h-64 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 p-2.5">
+        {ACCESS_MODULE_GROUPS.map((group) => (
+          <div key={group.label}>
+            <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400 mb-1">{group.label}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {group.items.map((item) => {
+                const allowed = isModuleAllowedForRole(item.id, role);
+                const checked = allowed && selected.includes(item.id);
+                return (
+                  <label
+                    key={item.id}
+                    title={item.hint || item.label}
+                    className={cn(
+                      "flex items-start gap-2 rounded-lg border px-2 py-1.5 text-xs",
+                      !allowed
+                        ? "border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 text-gray-400 cursor-not-allowed"
+                        : checked
+                          ? "border-blue-400 bg-blue-50 dark:bg-blue-900/20 text-gray-800 dark:text-gray-100 cursor-pointer"
+                          : "border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 cursor-pointer hover:border-blue-300"
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!allowed}
+                      onChange={() => { if (allowed) toggle(item.id); }}
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                    />
+                    <span className="min-w-0">
+                      <span className="block leading-tight">{item.label}</span>
+                      {!allowed && item.hint && <span className="block text-[10px] text-gray-400 mt-0.5">{item.hint}</span>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-gray-400 mt-1.5">
+        Los empleados sin módulos seleccionados conservan acceso base a Dashboard y Tareas. <strong>Pérdidas</strong> se habilita por cargo Bodega/Taller/Inventario/Administrador.
+        Los módulos de flota (<strong>Bitácora de uso, Inspección 360 y Luxury VIP</strong>) se activan con la casilla Piloto; <strong>Vehículos, Pilotos y Dashboard de flota</strong> son solo Dueño/Admin/Jefe.
+      </p>
+    </div>
+  );
+}
 
 function AddWorkerModal({
   isOpen,
@@ -706,7 +780,7 @@ function AddWorkerModal({
           phone: normalizedPhone,
           whatsappNumber: normalizedPhone,
           position: position.trim(),
-          modules: selectedModules,
+          modules: serializeModules(selectedModules.filter((id) => isModuleAllowedForRole(id, role))),
           role,
           isPilot,
         }),
@@ -727,7 +801,7 @@ function AddWorkerModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Agregar Trabajador" size="md">
+    <Modal isOpen={isOpen} onClose={onClose} title="Agregar Trabajador" size="2xl">
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input label="Nombre completo" value={name} onChange={(e) => setName(e.target.value)} required />
         <Input label="Puesto (ej: Bodega, Técnico, Coordinación)" value={position} onChange={(e) => setPosition(e.target.value)} />
@@ -756,24 +830,7 @@ function AddWorkerModal({
             </span>
           </span>
         </label>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Módulos de acceso</label>
-          <div className="grid grid-cols-2 gap-1.5">
-            {MODULE_OPTIONS.map((m) => (
-              <label key={m.value} className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer border ${selectedModules.includes(m.value) ? "border-blue-400 bg-blue-50 text-gray-800" : "border-gray-200 text-gray-600"}`}>
-                <input
-                  type="checkbox"
-                  checked={selectedModules.includes(m.value)}
-                  onChange={() => setSelectedModules(prev => prev.includes(m.value) ? prev.filter(x => x !== m.value) : [...prev, m.value])}
-                />
-                {m.label}
-              </label>
-            ))}
-          </div>
-          <p className="text-[11px] text-gray-400 mt-1.5">
-            La gestión de Vehículos (agregar, editar o quitar) es solo para Dueño, Admin o Jefe. Los pilotos usan la casilla superior.
-          </p>
-        </div>
+        <ModulePermissions role={role} selected={selectedModules} onChange={setSelectedModules} />
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="ghost" onClick={onClose} type="button">Cancelar</Button>
           <Button variant="primary" type="submit" isLoading={saving}>Crear Trabajador</Button>
@@ -804,7 +861,20 @@ function EditUserModal({
   const [phone, setPhone] = useState(user.phone || user.whatsappNumber || "");
   const [role, setRole] = useState(user.role);
   const [isPilot, setIsPilot] = useState(!!user.isPilot);
+  const [selectedModules, setSelectedModules] = useState<string[]>(() => {
+    const parsed = parseModules(user.modules);
+    if (parsed.length > 0) return parsed;
+    if (isManagerRole(user.role)) return allModuleIdsForRole(user.role);
+    return ["dashboard", "tareas"];
+  });
   const [saving, setSaving] = useState(false);
+
+  function togglePilot(checked: boolean) {
+    setIsPilot(checked);
+    if (checked) {
+      setSelectedModules((prev) => Array.from(new Set([...prev, "dashboard", "tareas"])));
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -824,6 +894,7 @@ function EditUserModal({
           whatsappNumber: normalizedPhone,
           role,
           isPilot,
+          modules: serializeModules(selectedModules.filter((id) => isModuleAllowedForRole(id, role))),
         }),
       });
       const json = await res.json();
@@ -842,7 +913,7 @@ function EditUserModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Editar Trabajador" size="md">
+    <Modal isOpen={isOpen} onClose={onClose} title="Editar Trabajador" size="2xl">
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input label="Nombre completo" value={name} onChange={(e) => setName(e.target.value)} required />
         <Input label="Correo electrónico" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -861,7 +932,7 @@ function EditUserModal({
           </select>
         </div>
         <label className="flex items-start gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-3 text-sm cursor-pointer">
-          <input type="checkbox" checked={isPilot} onChange={(e) => setIsPilot(e.target.checked)} className="mt-0.5 h-4 w-4" />
+          <input type="checkbox" checked={isPilot} onChange={(e) => togglePilot(e.target.checked)} className="mt-0.5 h-4 w-4" />
           <span>
             <strong className="text-gray-900 dark:text-white">Piloto / conductor</strong>
             <span className="block text-xs text-gray-600 dark:text-gray-300 mt-0.5">
@@ -869,6 +940,7 @@ function EditUserModal({
             </span>
           </span>
         </label>
+        <ModulePermissions role={role} selected={selectedModules} onChange={setSelectedModules} />
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="ghost" onClick={onClose} type="button">Cancelar</Button>
           <Button variant="primary" type="submit" isLoading={saving}>Guardar Cambios</Button>

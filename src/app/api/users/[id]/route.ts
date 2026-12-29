@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest, hasMinRole } from "@/lib/auth";
 import { normalizeGTPhone } from "@/lib/phone";
 import { ensurePilotDriverForUser, removePilotDriverForUser } from "@/lib/pilot-sync";
+import { isModuleAllowedForRole, parseModules, serializeModules } from "@/lib/access-modules";
 
 export async function GET(
   request: NextRequest,
@@ -117,16 +118,20 @@ export async function PUT(
     }
 
     const nextIsPilot = isPilot !== undefined ? !!isPilot : existingUser.isPilot;
+    const nextRole = role !== undefined ? role : existingUser.role;
     let nextModules: string | undefined = modules !== undefined
-      ? (Array.isArray(modules) ? modules.join(",") : String(modules || ""))
+      ? serializeModules(
+          parseModules(Array.isArray(modules) ? modules.join(",") : String(modules || ""))
+            .filter((id) => isModuleAllowedForRole(id, nextRole))
+        )
       : undefined;
     if (isPilot === true && existingUser.isPilot !== true) {
       const base = nextModules !== undefined ? nextModules : (existingUser.modules || "");
       if (base.trim() !== "") {
-        const set = new Set(base.split(",").map((m) => m.trim()).filter(Boolean));
+        const set = new Set(parseModules(base));
         set.add("dashboard");
         set.add("tareas");
-        nextModules = Array.from(set).join(",");
+        nextModules = serializeModules(Array.from(set));
       }
     }
 
