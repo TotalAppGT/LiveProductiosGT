@@ -4,6 +4,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { generateVehicleLogPdf } from "@/lib/vehicle-log-pdf";
 import { appendVehicleLogStartToSheet, makeCode } from "@/lib/vehicle-sheets";
 import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
+import { VEHICLE_LOG_PHOTO_COUNT } from "@/lib/vehicle-photo-labels";
 
 export const runtime = "nodejs";
 
@@ -76,8 +77,8 @@ export async function POST(request: NextRequest) {
     }
     if (!responsibleName) return NextResponse.json({ success: false, error: "Selecciona el responsable / piloto" }, { status: 400 });
     if (!destination) return NextResponse.json({ success: false, error: "Escribe el destino del viaje" }, { status: 400 });
-    if (startPhotos.length < 6) {
-      return NextResponse.json({ success: false, error: "Se requieren las 6 fotos de salida (tomadas desde la cámara)" }, { status: 400 });
+    if (startPhotos.length < VEHICLE_LOG_PHOTO_COUNT) {
+      return NextResponse.json({ success: false, error: `Se requieren las ${VEHICLE_LOG_PHOTO_COUNT} fotos de salida (4 lados y 4 esquinas, tomadas desde la cámara)` }, { status: 400 });
     }
     if (!startSignature.startsWith("data:image")) {
       return NextResponse.json({ success: false, error: "La firma de quien sale es requerida" }, { status: 400 });

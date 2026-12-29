@@ -4,6 +4,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { generateVehicleLogPdf } from "@/lib/vehicle-log-pdf";
 import { appendVehicleLogEndToSheet, makeCode } from "@/lib/vehicle-sheets";
 import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
+import { VEHICLE_LOG_PHOTO_COUNT } from "@/lib/vehicle-photo-labels";
 
 export const runtime = "nodejs";
 
@@ -40,8 +41,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (endKm < existing.startKm) {
       return NextResponse.json({ success: false, error: `El kilometraje final no puede ser menor al de salida (${existing.startKm} km)` }, { status: 400 });
     }
-    if (endPhotos.length < 6) {
-      return NextResponse.json({ success: false, error: "Se requieren las 6 fotos de retorno (tomadas desde la cámara)" }, { status: 400 });
+    if (endPhotos.length < VEHICLE_LOG_PHOTO_COUNT) {
+      return NextResponse.json({ success: false, error: `Se requieren las ${VEHICLE_LOG_PHOTO_COUNT} fotos de retorno (4 lados y 4 esquinas, tomadas desde la cámara)` }, { status: 400 });
     }
     if (!endSignature.startsWith("data:image")) {
       return NextResponse.json({ success: false, error: "La firma de quien regresa es requerida" }, { status: 400 });

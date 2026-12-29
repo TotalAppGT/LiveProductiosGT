@@ -5,6 +5,7 @@ import { buildDetail, evaluateInspection } from "@/lib/inspection-360";
 import { generateInspection360Pdf } from "@/lib/inspection-360-pdf";
 import { appendInspectionToSheet, makeCode, reportPdfUrl } from "@/lib/vehicle-sheets";
 import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
+import { INSPECTION_PHOTO_COUNT } from "@/lib/vehicle-photo-labels";
 
 export const runtime = "nodejs";
 
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest) {
     if (!vehicle) return NextResponse.json({ success: false, error: "Vehículo no encontrado" }, { status: 404 });
     if (!responsibleName) return NextResponse.json({ success: false, error: "Selecciona el responsable / piloto" }, { status: 400 });
     if (!Number.isFinite(km) || km < 0) return NextResponse.json({ success: false, error: "Kilometraje requerido" }, { status: 400 });
-    if (photos.length < 6) return NextResponse.json({ success: false, error: "Se requieren las 6 fotos de la inspección (desde la cámara)" }, { status: 400 });
+    if (photos.length < INSPECTION_PHOTO_COUNT) return NextResponse.json({ success: false, error: `Se requieren las ${INSPECTION_PHOTO_COUNT} fotos de la inspección (4 lados, 4 esquinas, interior y tablero/KM, desde la cámara)` }, { status: 400 });
 
     let detail: ReturnType<typeof buildDetail>;
     if (Array.isArray(body.detail) && body.detail.length) {

@@ -11,9 +11,14 @@ import { Modal } from "@/components/ui/Modal";
 import CameraCaptureButton from "@/components/vehicles/CameraCaptureButton";
 import SignaturePad from "@/components/vehicles/SignaturePad";
 import { sharePdfNative } from "@/lib/share-pdf";
+import {
+  VEHICLE_LOG_PHOTO_COUNT,
+  VEHICLE_LOG_PHOTO_HELP,
+  VEHICLE_LOG_PHOTO_LABELS,
+} from "@/lib/vehicle-photo-labels";
 
-const START_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
-const END_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Tablero/KM", "Interior"];
+const START_LABELS = VEHICLE_LOG_PHOTO_LABELS;
+const END_LABELS = VEHICLE_LOG_PHOTO_LABELS;
 const FUEL_LEVELS = ["Lleno", "3/4", "1/2", "1/4", "Reserva"];
 const FLUID_LEVELS = ["Lleno", "Medio", "Bajo"];
 const TIRE_STATES = ["Buen Estado", "Desgaste medio", "Cambiar"];
@@ -54,7 +59,7 @@ export default function BitacoraVehiculosPage() {
   const [startWater, setStartWater] = useState("Lleno");
   const [startOil, setStartOil] = useState("Lleno");
   const [startTires, setStartTires] = useState("Buen Estado");
-  const [startPhotos, setStartPhotos] = useState<(string | null)[]>(Array(6).fill(null));
+  const [startPhotos, setStartPhotos] = useState<(string | null)[]>(Array(VEHICLE_LOG_PHOTO_COUNT).fill(null));
   const [startSignature, setStartSignature] = useState<string | null>(null);
   const [startComment, setStartComment] = useState("");
   const [startLat, setStartLat] = useState<number | null>(null);
@@ -108,7 +113,7 @@ export default function BitacoraVehiculosPage() {
   function resetStart() {
     setVehicleId(""); setResponsibleName(""); setDestination(""); setStartKm("");
     setStartFuel("Lleno"); setStartWater("Lleno"); setStartOil("Lleno"); setStartTires("Buen Estado");
-    setStartPhotos(Array(6).fill(null)); setStartSignature(null); setStartComment(""); setStartLat(null); setStartLng(null);
+    setStartPhotos(Array(VEHICLE_LOG_PHOTO_COUNT).fill(null)); setStartSignature(null); setStartComment(""); setStartLat(null); setStartLng(null);
   }
 
   function onSelectVehicle(id: string) {
@@ -132,7 +137,7 @@ export default function BitacoraVehiculosPage() {
     if (!responsibleName) return toast.error("Selecciona el responsable / piloto");
     if (!destination.trim()) return toast.error("Escribe el destino");
     if (!startKm || Number(startKm) < 0) return toast.error("Ingresa el kilometraje de salida");
-    if (startPhotos.some((p) => !p)) return toast.error("Toma las 6 fotos de salida");
+    if (startPhotos.some((p) => !p)) return toast.error(`Toma las ${VEHICLE_LOG_PHOTO_COUNT} fotos de salida (4 lados y 4 esquinas)`);
     if (!startSignature) return toast.error("Falta la firma de quien sale");
     setSaving(true);
     try {
@@ -288,8 +293,8 @@ export default function BitacoraVehiculosPage() {
           </div>
 
           <div>
-            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de salida (6 obligatorias · solo cámara)</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de salida · {VEHICLE_LOG_PHOTO_HELP}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {START_LABELS.map((label, i) => (
                 <CameraCaptureButton key={label} label={label} required value={startPhotos[i]} onChange={(v) => setStartPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
               ))}
@@ -304,7 +309,7 @@ export default function BitacoraVehiculosPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
-            <span>Fotos de salida: <strong>{startPhotos.filter(Boolean).length}/6</strong></span>
+            <span>Fotos de salida: <strong>{startPhotos.filter(Boolean).length}/{VEHICLE_LOG_PHOTO_COUNT}</strong></span>
             <span>Firma de salida: <strong>{startSignature ? "Lista" : "Pendiente"}</strong></span>
             <span>Kilometraje inicial: <strong>{startKm ? `${startKm} km` : "—"}</strong></span>
           </div>
@@ -338,7 +343,7 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
   const [endOil, setEndOil] = useState("Lleno");
   const [endWater, setEndWater] = useState("Lleno");
   const [endTires, setEndTires] = useState("Buen Estado");
-  const [endPhotos, setEndPhotos] = useState<(string | null)[]>(Array(6).fill(null));
+  const [endPhotos, setEndPhotos] = useState<(string | null)[]>(Array(VEHICLE_LOG_PHOTO_COUNT).fill(null));
   const [endSignature, setEndSignature] = useState<string | null>(null);
   const [endComment, setEndComment] = useState("");
   const [endLat, setEndLat] = useState<number | null>(null);
@@ -359,7 +364,7 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
 
   async function finishLog() {
     if (!endKm || Number(endKm) < startKmNum) return toast.error(`Ingresa el kilometraje final (mínimo ${current.startKm} km)`);
-    if (endPhotos.some((p) => !p)) return toast.error("Toma las 6 fotos de retorno");
+    if (endPhotos.some((p) => !p)) return toast.error(`Toma las ${VEHICLE_LOG_PHOTO_COUNT} fotos de retorno (4 lados y 4 esquinas)`);
     if (!endSignature) return toast.error("Falta la firma de quien regresa");
     setSaving(true);
     try {
@@ -454,8 +459,8 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
               <div className="flex items-end"><Button type="button" variant="outline" size="sm" onClick={getGps} leftIcon={<MapPin className="h-4 w-4" />}>Capturar GPS {endLat != null ? `(${endLat.toFixed(4)}, ${endLng?.toFixed(4)})` : ""}</Button></div>
             </div>
             <div>
-              <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de retorno (6 obligatorias · solo cámara)</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de retorno · {VEHICLE_LOG_PHOTO_HELP}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {END_LABELS.map((label, i) => (
                   <CameraCaptureButton key={label} label={label} required value={endPhotos[i]} onChange={(v) => setEndPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
                 ))}
@@ -467,7 +472,7 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
               <textarea value={endComment} onChange={(e) => setEndComment(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2.5 text-base text-gray-900 dark:text-white" placeholder="Estado en que regresa, novedades, daños…" />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
-              <span>Fotos de retorno: <strong>{endPhotos.filter(Boolean).length}/6</strong></span>
+              <span>Fotos de retorno: <strong>{endPhotos.filter(Boolean).length}/{VEHICLE_LOG_PHOTO_COUNT}</strong></span>
               <span>Firma de regreso: <strong>{endSignature ? "Lista" : "Pendiente"}</strong></span>
               <span>Km recorridos: <strong>{kmPreview != null ? `${kmPreview} km` : "—"}</strong></span>
             </div>
@@ -485,7 +490,7 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
             {startImgs.length > 0 && (
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">Fotos de salida</p>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {startImgs.map((p, i) => (
                     <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
                       <img src={p} alt={START_LABELS[i]} className="w-full aspect-square object-cover rounded-lg border" />
@@ -503,7 +508,7 @@ function VehicleLogDetailModal({ log, token, onClose, onFinished }: { log: any; 
                 {current.endComment && <p><strong>Observaciones:</strong> {current.endComment}</p>}
                 {current.endSignature && <img src={current.endSignature} alt="Firma regreso" className="mt-2 h-24 rounded border bg-white object-contain" />}
                 {endImgs.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
                     {endImgs.map((p, i) => (
                       <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
                         <img src={p} alt={END_LABELS[i]} className="w-full aspect-square object-cover rounded-lg border" />

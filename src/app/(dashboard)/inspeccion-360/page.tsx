@@ -14,11 +14,13 @@ import { sharePdfNative } from "@/lib/share-pdf";
 import {
   INSPECTION_GROUPS,
   INSPECTION_ITEMS,
+  INSPECTION_PHOTO_COUNT,
   INSPECTION_PHOTO_LABELS,
   buildDetail,
   evaluateInspection,
   type InspectionStatus,
 } from "@/lib/inspection-360";
+import { INSPECTION_PHOTO_HELP } from "@/lib/vehicle-photo-labels";
 
 const selectClass = "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-3 text-base text-gray-900 dark:text-white";
 const FUEL_LEVELS = ["Lleno", "3/4", "1/2", "1/4", "Reserva"];
@@ -65,7 +67,7 @@ export default function Inspeccion360Page() {
   const [km, setKm] = useState("");
   const [fuel, setFuel] = useState("Lleno");
   const [checklist, setChecklist] = useState<Record<string, ItemState>>(initialChecklist);
-  const [photos, setPhotos] = useState<(string | null)[]>(Array(6).fill(null));
+  const [photos, setPhotos] = useState<(string | null)[]>(Array(INSPECTION_PHOTO_COUNT).fill(null));
   const [observaciones, setObservaciones] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
   const [lat, setLat] = useState<number | null>(null);
@@ -96,7 +98,7 @@ export default function Inspeccion360Page() {
 
   function resetForm() {
     setVehicleId(""); setResponsibleName(""); setKm(""); setFuel("Lleno");
-    setChecklist(initialChecklist()); setPhotos(Array(6).fill(null)); setObservaciones(""); setSignature(null); setLat(null); setLng(null);
+    setChecklist(initialChecklist()); setPhotos(Array(INSPECTION_PHOTO_COUNT).fill(null)); setObservaciones(""); setSignature(null); setLat(null); setLng(null);
   }
 
   function onSelectVehicle(id: string) {
@@ -138,7 +140,7 @@ export default function Inspeccion360Page() {
       return st !== "OK" && !(checklist[it.key]?.note || "").trim();
     });
     if (missingNote) return toast.error(`Describe la observación o problema de "${missingNote.label}"`);
-    if (photos.some((p) => !p)) return toast.error("Toma las 6 fotos de la inspección");
+    if (photos.some((p) => !p)) return toast.error(`Toma las ${INSPECTION_PHOTO_COUNT} fotos de la inspección (4 lados, 4 esquinas, interior y tablero/KM)`);
     if (!signature) return toast.error("Falta la firma del responsable de la inspección");
     setSaving(true);
     try {
@@ -311,8 +313,8 @@ export default function Inspeccion360Page() {
           </div>
 
           <div>
-            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de la inspección (6 obligatorias · solo cámara)</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de la inspección · {INSPECTION_PHOTO_HELP}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {INSPECTION_PHOTO_LABELS.map((label, i) => (
                 <CameraCaptureButton key={label} label={label} required value={photos[i]} onChange={(v) => setPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
               ))}
@@ -328,7 +330,7 @@ export default function Inspeccion360Page() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
             <span>Checklist: <strong>{evaluation.ok}/{evaluation.total} bien</strong> · {evaluation.observaciones} observación(es) · {evaluation.criticosCount} crítico(s)</span>
-            <span>Fotos: <strong>{photos.filter(Boolean).length}/6</strong></span>
+            <span>Fotos: <strong>{photos.filter(Boolean).length}/{INSPECTION_PHOTO_COUNT}</strong></span>
             <span>Firma: <strong>{signature ? "Lista" : "Pendiente"}</strong></span>
           </div>
 
@@ -406,7 +408,7 @@ function InspectionDetailModal({ insp, onClose }: { insp: any; onClose: () => vo
             {photos.length > 0 && (
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">📷 Fotos de la inspección</p>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {photos.map((p, i) => (
                     <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
                       <img src={p} alt={INSPECTION_PHOTO_LABELS[i] || "Foto"} className="w-full aspect-square object-cover rounded-lg border" />

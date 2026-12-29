@@ -10,7 +10,7 @@ import {
   fleetSignatures,
   fmtGtDateTime,
 } from "@/lib/pdf-fleet-layout";
-import { INSPECTION_PHOTO_LABELS } from "@/lib/inspection-360";
+import { INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_LABELS } from "@/lib/inspection-360";
 
 const STATUS_LABEL: Record<string, string> = { OK: "Bien", OBSERVACION: "Observación", CRITICO: "Crítico" };
 const STATUS_COLOR: Record<string, string> = { OK: FLEET.green, OBSERVACION: FLEET.amber, CRITICO: FLEET.red };
@@ -139,10 +139,10 @@ export async function generateInspection360Pdf(insp: any): Promise<Buffer> {
   doc.moveTo(left, doc.y - 0.1).lineTo(left + totalW, doc.y - 0.1).lineWidth(0.5).strokeColor(FLEET.border).stroke();
   doc.moveDown(0.8);
 
-  // 3. Fotos
+  // 3. Fotos (10: 4 lados + 4 esquinas + interior + tablero/KM)
   const photos: string[] = Array.isArray(insp.photos) ? insp.photos : [];
-  fleetSection(doc, 3, "Fotos de la inspección (6)");
-  fleetPhotos(doc, photos, INSPECTION_PHOTO_LABELS, { perRow: 3, boxH: 108 });
+  fleetSection(doc, 3, `Fotos de la inspección (${INSPECTION_PHOTO_COUNT})`);
+  fleetPhotos(doc, photos, INSPECTION_PHOTO_LABELS, { perRow: 4, boxH: 80 });
   if (photos.length === 0) {
     doc.font("Helvetica-Oblique").fontSize(8.5).fillColor(FLEET.muted).text("Sin fotos registradas.");
     doc.moveDown(0.5);

@@ -214,7 +214,8 @@ export function fleetPhotos(
       doc.rect(x + 4, y + 4, imgW, imgH).lineWidth(0.5).strokeColor(FLEET.border).stroke();
     }
     doc.rect(x + 1, y + boxH, cellW - 2, labelH - 1).fill(FLEET.soft);
-    doc.font("Helvetica-Bold").fontSize(7.8).fillColor(FLEET.primary).text(labels[i] || `Foto ${i + 1}`, x + 2, y + boxH + 6, { width: cellW - 4, align: "center", lineBreak: false });
+    const labelSize = cellW < 112 ? 6.2 : cellW < 132 ? 6.8 : 7.6;
+    doc.font("Helvetica-Bold").fontSize(labelSize).fillColor(FLEET.primary).text(labels[i] || `Foto ${i + 1}`, x + 2, y + boxH + 6.5, { width: cellW - 4, align: "center", lineBreak: false });
     col++;
     if (col >= perRow) { col = 0; rowY += cellH + gap; }
   }

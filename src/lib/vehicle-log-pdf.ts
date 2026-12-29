@@ -10,12 +10,12 @@ import {
   fleetSection,
   fleetSignatures,
   fmtGtDate,
-  fmtGtDateTime,
   fmtGtTime,
 } from "@/lib/pdf-fleet-layout";
+import { VEHICLE_LOG_PHOTO_COUNT, VEHICLE_LOG_PHOTO_LABELS } from "@/lib/vehicle-photo-labels";
 
-const START_LABELS = ["Frontal", "Trasera", "Lateral izq.", "Lateral der.", "Tablero / KM", "Interior"];
-const END_LABELS = ["Frontal", "Trasera", "Lateral izq.", "Lateral der.", "Tablero / KM", "Interior"];
+const START_LABELS = VEHICLE_LOG_PHOTO_LABELS;
+const END_LABELS = VEHICLE_LOG_PHOTO_LABELS;
 
 export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
   const isFinal = log.status === "FINALIZADO" && !!log.endAt;
@@ -62,9 +62,9 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
     fleetNote(doc, log.startComment, { title: "Observaciones de salida", bg: FLEET.graySoft });
   }
 
-  // 2. Fotos salida
-  fleetSection(doc, 2, "Fotos de salida (6)");
-  fleetPhotos(doc, log.startPhotos || [], START_LABELS, { perRow: 3, boxH: isFinal ? 108 : 90 });
+  // 2. Fotos salida (8: 4 lados + 4 esquinas)
+  fleetSection(doc, 2, `Fotos de salida (${VEHICLE_LOG_PHOTO_COUNT})`);
+  fleetPhotos(doc, log.startPhotos || [], START_LABELS, { perRow: 4, boxH: isFinal ? 88 : 84 });
 
   if (isFinal) {
     // 3. Retorno
@@ -94,9 +94,9 @@ export async function generateVehicleLogPdf(log: any): Promise<Buffer> {
       fleetNote(doc, log.endComment, { title: "Observaciones de retorno", bg: FLEET.amberSoft, border: "#fcd34d" });
     }
 
-    // 4. Fotos retorno
-    fleetSection(doc, 4, "Fotos de retorno (6)");
-    fleetPhotos(doc, log.endPhotos || [], END_LABELS, { perRow: 3, boxH: 108 });
+    // 4. Fotos retorno (8: 4 lados + 4 esquinas)
+    fleetSection(doc, 4, `Fotos de retorno (${VEHICLE_LOG_PHOTO_COUNT})`);
+    fleetPhotos(doc, log.endPhotos || [], END_LABELS, { perRow: 4, boxH: 88 });
 
     // 5. Firmas
     fleetSection(doc, 5, "Firmas", { keepWith: 102 });

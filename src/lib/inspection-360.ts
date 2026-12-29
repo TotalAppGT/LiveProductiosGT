@@ -1,6 +1,10 @@
 // Checklist de Inspección 360 (estado general del vehículo).
 // Compartido entre el formulario (cliente) y el API/PDF (servidor).
 
+import { INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_LABELS } from "@/lib/vehicle-photo-labels";
+
+export { INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_LABELS };
+
 export type InspectionStatus = "OK" | "OBSERVACION" | "CRITICO";
 
 export type InspectionItemDef = { key: string; label: string; critical?: boolean };
@@ -145,4 +149,4 @@ export function evaluateInspection(detail: any): InspectionEvaluation {
   };
 }
 
-export const INSPECTION_PHOTO_LABELS = ["Frontal", "Trasera", "Lateral izq", "Lateral der", "Interior", "Tablero/KM"];
+
