@@ -194,6 +194,20 @@ export async function PUT(
       console.error("Error sincronizando piloto con usuario:", e);
     }
 
+    // Mantener sincronizado Firebase Auth cuando cambia nombre, correo o estado.
+    if (existingUser.firebaseUid && (user.email !== existingUser.email || user.name !== existingUser.name || user.active !== existingUser.active)) {
+      try {
+        const { getAdminAuth } = await import("@/lib/firebase-admin");
+        await getAdminAuth().updateUser(existingUser.firebaseUid, {
+          ...(user.email !== existingUser.email ? { email: user.email } : {}),
+          ...(user.name !== existingUser.name ? { displayName: user.name } : {}),
+          ...(user.active !== existingUser.active ? { disabled: !user.active } : {}),
+        });
+      } catch (e: any) {
+        console.warn("Firebase user update skipped:", e?.message || e?.code);
+      }
+    }
+
     await prisma.activity.create({
       data: {
         userId: auth.payload.userId,
@@ -281,6 +295,27 @@ export async function DELETE(
       // Finally delete the user
       prisma.user.delete({ where: { id } }),
     ]);
+
+    // Eliminar también la cuenta de Firebase Auth para que, si se vuelve a crear
+    // el mismo correo, no quede una contraseña vieja ni un UID huérfano.
+    try {
+      const { getAdminAuth } = await import("@/lib/firebase-admin");
+      const adminAuth = getAdminAuth();
+      if (existingUser.firebaseUid) {
+        await adminAuth.deleteUser(existingUser.firebaseUid).catch((e: any) => {
+          if (e?.code !== "auth/user-not-found") console.warn("Firebase deleteUser skipped:", e?.message || e?.code);
+        });
+      } else {
+        try {
+          const fbUser = await adminAuth.getUserByEmail(existingUser.email);
+          await adminAuth.deleteUser(fbUser.uid);
+        } catch (e: any) {
+          if (e?.code !== "auth/user-not-found") console.warn("Firebase deleteUser by email skipped:", e?.message || e?.code);
+        }
+      }
+    } catch (e: any) {
+      console.warn("Firebase delete user skipped:", e?.message || e?.code);
+    }
 
     await prisma.activity.create({
       data: {

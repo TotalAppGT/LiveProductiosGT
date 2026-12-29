@@ -276,19 +276,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         // Resolve username (nombre/teléfono/correo) a email
-        let loginEmail = credentials.email;
+        const rawUser = String(credentials.email || "").trim();
+        let loginEmail = rawUser.includes("@") ? rawUser.toLowerCase() : rawUser;
         if (!loginEmail.includes("@")) {
           const resolveRes = await fetch("/api/auth/resolve", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username: credentials.email }),
+            body: JSON.stringify({ username: rawUser }),
           });
-          const resolveJson = await resolveRes.json();
-          if (resolveJson.success && resolveJson.email) {
-            loginEmail = resolveJson.email;
+          const resolveJson = await resolveRes.json().catch(() => null);
+          if (resolveJson?.success && resolveJson.email) {
+            loginEmail = String(resolveJson.email).toLowerCase();
+          } else {
+            throw new Error(resolveJson?.error || "Usuario no encontrado");
           }
         }
 
+        // 1) Login interno contra la base de datos (contraseña asignada por admin
+        // o teléfono del usuario). Es la fuente de verdad para usuarios creados
+        // desde Personal, aunque su contraseña en Firebase haya quedado distinta.
+        let apiError = "";
+        try {
+          const res = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: loginEmail, password: credentials.password }),
+          });
+          const json = await res.json().catch(() => null);
+          if (res.ok && json?.success && json.data?.token) {
+            persistAuth(json.data.token, json.data.user);
+            setState({ user: json.data.user, token: json.data.token, loading: false, initialized: true });
+            return;
+          }
+          apiError = json?.error || "";
+        } catch {
+          // Si falla la red/API, se intenta con Firebase.
+        }
+
+        // 2) Respaldo Firebase (usuarios creados vía Google o desde Firebase Auth).
         try {
           const firebaseCredential = await signInWithEmailAndPassword(
             authInstance,
@@ -300,23 +325,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setState({ user, token, loading: false, initialized: true });
           return;
         } catch (firebaseError) {
-          // Respaldo: muchos empleados no tienen cuenta en Firebase. Se valida
-          // contra la contraseña guardada en la base de datos.
-          try {
-            const res = await fetch("/api/auth/login", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: loginEmail, password: credentials.password }),
-            });
-            const json = await res.json();
-            if (json.success && json.data?.token) {
-              persistAuth(json.data.token, json.data.user);
-              setState({ user: json.data.user, token: json.data.token, loading: false, initialized: true });
-              return;
-            }
-          } catch {
-            // se ignora y se lanza el error original de Firebase
-          }
+          if (apiError) throw new Error(apiError);
           throw firebaseError;
         }
       } catch (error) {

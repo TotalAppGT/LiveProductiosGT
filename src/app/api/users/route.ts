@@ -153,14 +153,31 @@ export async function POST(request: NextRequest) {
       try {
         const fbUser = await adminAuth.getUserByEmail(finalEmail);
         firebaseUid = fbUser.uid;
-      } catch {
-        const created = await adminAuth.createUser({
-          email: finalEmail,
-          password,
-          displayName: name,
-          emailVerified: true,
-        });
-        firebaseUid = created.uid;
+        // Si el correo ya existía en Firebase (por ejemplo, un usuario eliminado
+        // y vuelto a crear), actualizar su contraseña y datos para que coincidan
+        // con los que se están guardando en la base de datos.
+        try {
+          await adminAuth.updateUser(fbUser.uid, {
+            password,
+            displayName: name,
+            disabled: false,
+            emailVerified: true,
+          });
+        } catch (updateError: any) {
+          console.warn("Firebase existing user update skipped:", updateError?.message || updateError?.code);
+        }
+      } catch (lookupError: any) {
+        try {
+          const created = await adminAuth.createUser({
+            email: finalEmail,
+            password,
+            displayName: name,
+            emailVerified: true,
+          });
+          firebaseUid = created.uid;
+        } catch (createError: any) {
+          console.warn("Firebase user creation skipped:", createError?.message || createError?.code);
+        }
       }
     } catch (e: any) {
       console.warn("Firebase user creation skipped:", e?.message);

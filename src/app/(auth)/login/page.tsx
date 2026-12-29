@@ -37,10 +37,14 @@ export default function LoginPage() {
         err instanceof Error
           ? err.message
           : "Error al iniciar sesión. Verifica tus credenciales.";
-      if (message.includes("invalid-credential") || message.includes("auth/invalid-credential")) {
-        setError("Correo o contraseña incorrectos");
+      if (message.includes("Credenciales inválidas") || message.includes("invalid-credential") || message.includes("auth/invalid-credential")) {
+        setError("Usuario o contraseña incorrectos");
+      } else if (message.includes("desactivada")) {
+        setError("Cuenta desactivada. Contacta al administrador.");
       } else if (message.includes("too-many-requests")) {
         setError("Demasiados intentos. Intenta más tarde.");
+      } else if (message.includes("Usuario no encontrado")) {
+        setError("Usuario no encontrado.");
       } else {
         setError("Error al iniciar sesión. Verifica tus credenciales.");
       }
