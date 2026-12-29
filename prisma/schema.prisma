@@ -636,7 +636,9 @@ model VehicleInspection {
   criticos        String?  @db.Text
   observaciones   String?  @db.Text
   photos          String[] @default([])
+  photoDetails    Json?    // [{ url, label, note }] fotos base + adicionales con comentario
   detail          Json?
+  aiAnalysis      Json?    // análisis IA: hallazgos, tamaños aprox., riesgo y utilidad
   signature       String?  @db.Text
   lat             Float?
   lng             Float?

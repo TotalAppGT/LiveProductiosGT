@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ShieldCheck, Plus, FileText, Share2, MapPin, Loader2, Camera, Check } from "lucide-react";
+import { ShieldCheck, Plus, FileText, Share2, MapPin, Loader2, Camera, Check, Trash2, Sparkles, AlertTriangle } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card } from "@/components/ui/Card";
@@ -36,6 +36,26 @@ const STATUS_BTN: Record<InspectionStatus, string> = {
   CRITICO: "bg-red-600 text-white border-red-600",
 };
 const STATUS_LABEL: Record<InspectionStatus, string> = { OK: "Bien", OBSERVACION: "Observación", CRITICO: "Crítico" };
+const UTIL_LABEL: Record<string, string> = { APTO: "Apto para uso", APTO_CON_OBSERVACIONES: "Apto con observaciones", NO_APTO: "No apto" };
+const UTIL_STYLE: Record<string, string> = {
+  APTO: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  APTO_CON_OBSERVACIONES: "bg-amber-100 text-amber-800 border-amber-300",
+  NO_APTO: "bg-red-100 text-red-800 border-red-300",
+};
+const RISK_LABEL: Record<string, string> = { BAJO: "Riesgo bajo", MEDIO: "Riesgo medio", ALTO: "Riesgo alto", CRITICO: "Riesgo crítico" };
+const RISK_STYLE: Record<string, string> = {
+  BAJO: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  MEDIO: "bg-amber-100 text-amber-800 border-amber-300",
+  ALTO: "bg-red-100 text-red-800 border-red-300",
+  CRITICO: "bg-red-200 text-red-900 border-red-400",
+};
+const GRAV_STYLE: Record<string, string> = {
+  LEVE: "bg-emerald-100 text-emerald-700",
+  MODERADO: "bg-amber-100 text-amber-800",
+  GRAVE: "bg-red-100 text-red-700",
+};
+
+type ExtraPhoto = { id: string; url: string; note: string };
 
 function fmt(value?: string | null) {
   if (!value) return "—";
@@ -68,6 +88,8 @@ export default function Inspeccion360Page() {
   const [fuel, setFuel] = useState("Lleno");
   const [checklist, setChecklist] = useState<Record<string, ItemState>>(initialChecklist);
   const [photos, setPhotos] = useState<(string | null)[]>(Array(INSPECTION_PHOTO_COUNT).fill(null));
+  const [photoNotes, setPhotoNotes] = useState<string[]>(Array(INSPECTION_PHOTO_COUNT).fill(""));
+  const [extraPhotos, setExtraPhotos] = useState<ExtraPhoto[]>([]);
   const [observaciones, setObservaciones] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
   const [lat, setLat] = useState<number | null>(null);
@@ -98,7 +120,22 @@ export default function Inspeccion360Page() {
 
   function resetForm() {
     setVehicleId(""); setResponsibleName(""); setKm(""); setFuel("Lleno");
-    setChecklist(initialChecklist()); setPhotos(Array(INSPECTION_PHOTO_COUNT).fill(null)); setObservaciones(""); setSignature(null); setLat(null); setLng(null);
+    setChecklist(initialChecklist()); setPhotos(Array(INSPECTION_PHOTO_COUNT).fill(null));
+    setPhotoNotes(Array(INSPECTION_PHOTO_COUNT).fill("")); setExtraPhotos([]);
+    setObservaciones(""); setSignature(null); setLat(null); setLng(null);
+  }
+
+  function addExtraPhoto(url: string) {
+    setExtraPhotos((prev) => [...prev, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, url, note: "" }]);
+  }
+  function updateExtraPhoto(id: string, patch: Partial<ExtraPhoto>) {
+    setExtraPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  }
+  function removeExtraPhoto(id: string) {
+    setExtraPhotos((prev) => prev.filter((p) => p.id !== id));
+  }
+  function setPhotoNote(idx: number, note: string) {
+    setPhotoNotes((prev) => prev.map((n, i) => (i === idx ? note : n)));
   }
 
   function onSelectVehicle(id: string) {
@@ -140,15 +177,28 @@ export default function Inspeccion360Page() {
       return st !== "OK" && !(checklist[it.key]?.note || "").trim();
     });
     if (missingNote) return toast.error(`Describe la observación o problema de "${missingNote.label}"`);
-    if (photos.some((p) => !p)) return toast.error(`Toma las ${INSPECTION_PHOTO_COUNT} fotos de la inspección (4 lados, 4 esquinas, interior y tablero/KM)`);
+    if (photos.some((p) => !p)) return toast.error(`Toma las ${INSPECTION_PHOTO_COUNT} fotos base de la inspección (4 lados, 4 esquinas, interior y tablero/KM)`);
     if (!signature) return toast.error("Falta la firma del responsable de la inspección");
+    const photoDetails = [
+      ...photos.map((url, i) => ({
+        url: url!,
+        label: INSPECTION_PHOTO_LABELS[i] || `Foto ${i + 1}`,
+        note: (photoNotes[i] || "").trim() || undefined,
+      })),
+      ...extraPhotos.map((p, i) => ({
+        url: p.url,
+        label: `Adicional ${i + 1}`,
+        note: p.note.trim() || undefined,
+      })),
+    ];
     setSaving(true);
     try {
       const res = await fetch("/api/vehicle-inspections", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          vehicleId: v.id, responsibleName, km, fuel, photos, observaciones: observaciones.trim() || undefined,
+          vehicleId: v.id, responsibleName, km, fuel, observaciones: observaciones.trim() || undefined,
+          photos: photoDetails.map((p) => p.url), photoDetails,
           signature: signature || undefined, lat, lng,
           checklist: Object.fromEntries(Object.entries(checklist).map(([k, val]) => [k, { status: val.status, note: val.note.trim() || undefined }])),
         }),
@@ -190,7 +240,7 @@ export default function Inspeccion360Page() {
       <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2"><ShieldCheck className="w-6 h-6" /> Inspección 360</h1>
-          <p className="text-sm text-gray-500">Inspección general del estado del vehículo (no es salida). Checklist con semáforo, fotos desde cámara, puntaje y PDF.</p>
+          <p className="text-sm text-gray-500">Inspección general del estado del vehículo (no es salida). Checklist con semáforo, fotos ilimitadas con comentarios, análisis con IA, firma y PDF archivado.</p>
         </div>
         <Button onClick={() => { resetForm(); setShowNew(true); }} leftIcon={<Plus className="w-4 h-4" />}>Nueva inspección 360</Button>
       </div>
@@ -212,9 +262,14 @@ export default function Inspeccion360Page() {
                   <span className="font-bold text-blue-600">{i.plate}</span>
                   <span className="text-sm text-gray-600 dark:text-gray-300">{i.vehicleName}</span>
                   <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${SEM_STYLE[i.semaforo] || ""}`}>{SEM_DOT[i.semaforo]} {i.semaforo} · {i.score}%</span>
+                  {i.aiAnalysis?.utilidad && (
+                    <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${UTIL_STYLE[i.aiAnalysis.utilidad] || ""}`}>
+                      IA: {UTIL_LABEL[i.aiAnalysis.utilidad] || i.aiAnalysis.utilidad}
+                    </span>
+                  )}
                   <span className="text-[11px] text-gray-400">{i.code}</span>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">👤 {i.responsibleName || "—"} · {fmt(i.createdAt)} · {i.km} km · {i.fuel || "—"}</p>
+                <p className="text-xs text-gray-500 mt-1">👤 {i.responsibleName || "—"} · {fmt(i.createdAt)} · {i.km} km · {i.fuel || "—"} · 📷 {i.photoCount || 0} foto(s)</p>
                 {i.criticos && <p className="text-xs text-red-600 dark:text-red-400 mt-1 break-words">⚠️ Críticos: {i.criticos}</p>}
               </div>
               <ShieldCheck className="w-5 h-5 text-gray-400 shrink-0" />
@@ -312,12 +367,75 @@ export default function Inspeccion360Page() {
             ))}
           </div>
 
-          <div>
-            <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos de la inspección · {INSPECTION_PHOTO_HELP}</p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {INSPECTION_PHOTO_LABELS.map((label, i) => (
-                <CameraCaptureButton key={label} label={label} required value={photos[i]} onChange={(v) => setPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
-              ))}
+          <div className="space-y-3">
+            <div>
+              <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-2">📷 Fotos base de la inspección · {INSPECTION_PHOTO_HELP}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {INSPECTION_PHOTO_LABELS.map((label, i) => (
+                  <div key={label} className="space-y-1.5">
+                    <CameraCaptureButton label={label} required value={photos[i]} onChange={(v) => setPhotos((prev) => prev.map((p, idx) => (idx === i ? v : p)))} />
+                    {photos[i] && (
+                      <input
+                        value={photoNotes[i] || ""}
+                        onChange={(e) => setPhotoNote(i, e.target.value)}
+                        placeholder="Comentario de esta foto (ej: rayón 15 cm)…"
+                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1.5 text-[11px] text-gray-800 dark:text-gray-100"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-900/10 p-3 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-gray-900 dark:text-white">📸 Fotos adicionales · pase libre (sin límite)</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Como fotos de WhatsApp: tomá todas las que necesites para rayones, golpes, daños, detalles o zonas específicas. Cada foto puede llevar su comentario u observación.
+                  </p>
+                </div>
+                <span className="rounded-full bg-blue-100 dark:bg-blue-900/40 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                  {extraPhotos.length} adicional{extraPhotos.length === 1 ? "" : "es"}
+                </span>
+              </div>
+
+              {extraPhotos.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {extraPhotos.map((p, i) => (
+                    <div key={p.id} className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-2 flex gap-2">
+                      <a href={p.url} target="_blank" rel="noreferrer" className="shrink-0">
+                        <img src={p.url} alt={`Adicional ${i + 1}`} className="h-20 w-24 rounded-lg object-cover border border-gray-200 dark:border-gray-700" />
+                      </a>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-gray-800 dark:text-gray-100">Foto adicional {i + 1}</p>
+                          <button type="button" onClick={() => removeExtraPhoto(p.id)} className="text-red-500 hover:text-red-600 p-0.5" title="Quitar foto adicional">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <textarea
+                          value={p.note}
+                          onChange={(e) => updateExtraPhoto(p.id, { note: e.target.value })}
+                          rows={2}
+                          placeholder="Describe qué se ve, daño, tamaño aprox. (ej: golpe 20x15 cm en puerta trasera derecha)…"
+                          className="mt-1 w-full resize-none rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1.5 text-xs text-gray-800 dark:text-gray-100"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="max-w-xs">
+                <CameraCaptureButton
+                  label="Agregar foto adicional"
+                  hint="Se agrega a la lista para comentarla"
+                  value={null}
+                  onChange={(v) => { if (v) addExtraPhoto(v); }}
+                  size="sm"
+                />
+              </div>
             </div>
           </div>
 
@@ -328,13 +446,22 @@ export default function Inspeccion360Page() {
 
           <SignaturePad label="Firma del responsable de la inspección *" required value={signature} onChange={setSignature} hint="Firma de quien realiza la inspección." />
 
+          <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-900/20 p-3 text-xs text-indigo-900 dark:text-indigo-200 flex items-start gap-2">
+            <Sparkles className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>
+              <strong>Análisis con IA incluido:</strong> al guardar, la IA revisará las fotos y observaciones para estimar daños, tamaño aproximado de rayones/golpes, riesgo y utilidad del vehículo. Siempre se genera y archiva el PDF.
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 dark:bg-gray-800/50 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
             <span>Checklist: <strong>{evaluation.ok}/{evaluation.total} bien</strong> · {evaluation.observaciones} observación(es) · {evaluation.criticosCount} crítico(s)</span>
-            <span>Fotos: <strong>{photos.filter(Boolean).length}/{INSPECTION_PHOTO_COUNT}</strong></span>
+            <span>Fotos base: <strong>{photos.filter(Boolean).length}/{INSPECTION_PHOTO_COUNT}</strong> · Adicionales: <strong>{extraPhotos.length}</strong></span>
             <span>Firma: <strong>{signature ? "Lista" : "Pendiente"}</strong></span>
           </div>
 
-          <Button onClick={saveInspection} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Check className="w-5 h-5" />}>Guardar inspección 360 y generar PDF</Button>
+          <Button onClick={saveInspection} isLoading={saving} size="lg" className="w-full min-h-[52px] text-base font-semibold" leftIcon={<Sparkles className="w-5 h-5" />}>
+            {saving ? "Guardando, analizando con IA y generando PDF…" : "Guardar inspección 360, analizar con IA y generar PDF"}
+          </Button>
         </div>
       </Modal>
 
@@ -345,7 +472,18 @@ export default function Inspeccion360Page() {
 
 function InspectionDetailModal({ insp, onClose }: { insp: any; onClose: () => void }) {
   const detail: any[] = Array.isArray(insp.detail) ? insp.detail : [];
-  const photos: string[] = insp.photos || [];
+  const rawPhotos: string[] = Array.isArray(insp.photos) ? insp.photos : [];
+  const photoItems: { url: string; label: string; note?: string }[] = Array.isArray(insp.photoDetails) && insp.photoDetails.length
+    ? insp.photoDetails.filter((p: any) => p?.url).map((p: any, idx: number) => ({
+        url: String(p.url),
+        label: String(p.label || (idx < INSPECTION_PHOTO_LABELS.length ? INSPECTION_PHOTO_LABELS[idx] : `Adicional ${idx + 1 - INSPECTION_PHOTO_LABELS.length}`)),
+        note: p.note ? String(p.note) : undefined,
+      }))
+    : rawPhotos.map((url, idx) => ({
+        url,
+        label: idx < INSPECTION_PHOTO_LABELS.length ? INSPECTION_PHOTO_LABELS[idx] : `Adicional ${idx + 1 - INSPECTION_PHOTO_LABELS.length}`,
+      }));
+  const ai: any = insp.aiAnalysis && typeof insp.aiAnalysis === "object" && insp.aiAnalysis.disponible !== false ? insp.aiAnalysis : null;
   const pdfUrl = `/api/vehicle-inspections/${insp.id}/pdf`;
   const groups: { group: string; items: any[] }[] = [];
   for (const item of detail) {
@@ -386,6 +524,54 @@ function InspectionDetailModal({ insp, onClose }: { insp: any; onClose: () => vo
               {insp.signature && <img src={insp.signature} alt="Firma inspección" className="mt-3 h-24 rounded border bg-white object-contain" />}
             </div>
 
+            {ai ? (
+              <div className="rounded-xl border-2 border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-900/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-indigo-600 dark:text-indigo-300" />
+                  <p className="font-bold text-indigo-900 dark:text-indigo-100">Análisis con IA · Daños, riesgo y utilidad</p>
+                  <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${UTIL_STYLE[ai.utilidad] || ""}`}>{UTIL_LABEL[ai.utilidad] || ai.utilidad}</span>
+                  <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${RISK_STYLE[ai.riesgo] || ""}`}>{RISK_LABEL[ai.riesgo] || ai.riesgo}</span>
+                </div>
+                {ai.resumen && <p className="text-sm text-gray-800 dark:text-gray-200">{ai.resumen}</p>}
+                {Array.isArray(ai.hallazgos) && ai.hallazgos.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Hallazgos detectados ({ai.hallazgos.length})</p>
+                    <div className="space-y-2">
+                      {ai.hallazgos.map((h: any, idx: number) => (
+                        <div key={idx} className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-gray-900 dark:text-white">{h.zona || "General"}</span>
+                            <span className="rounded bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 font-semibold text-gray-600 dark:text-gray-300">{h.tipo || "OTRO"}</span>
+                            <span className={`rounded px-1.5 py-0.5 font-semibold ${GRAV_STYLE[h.gravedad] || ""}`}>{h.gravedad || "LEVE"}</span>
+                            <span className="text-gray-600 dark:text-gray-300">Tamaño aprox.: <strong>{h.tamanoAprox || "no estimable"}</strong></span>
+                            {h.foto && <span className="text-gray-400">📷 {h.foto}</span>}
+                          </div>
+                          {h.recomendacion && <p className="mt-1 text-gray-600 dark:text-gray-300">Recomendación: {h.recomendacion}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {Array.isArray(ai.recomendaciones) && ai.recomendaciones.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">Recomendaciones</p>
+                    <ul className="list-disc pl-5 space-y-0.5 text-sm text-gray-700 dark:text-gray-300">
+                      {ai.recomendaciones.map((r: string, idx: number) => <li key={idx}>{r}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {ai.justificacion && <p className="text-xs text-gray-600 dark:text-gray-300"><strong>Justificación:</strong> {ai.justificacion}</p>}
+                <p className="text-[11px] text-gray-500 italic">
+                  {ai.limitaciones || "Los tamaños son una estimación visual aproximada y referencial; conviene verificarlos físicamente."}
+                  {ai.fuente === "texto" ? " (Análisis generado solo con checklist/comentarios, sin visión de fotos)." : ""}
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" /> Sin análisis IA disponible para esta inspección (el PDF se generó con checklist, fotos, firma y semáforo).
+              </div>
+            )}
+
             {groups.map((g) => (
               <div key={g.group} className="rounded-xl border border-gray-200 dark:border-gray-700 p-3">
                 <p className="font-semibold text-sm text-gray-900 dark:text-white mb-2">{g.group}</p>
@@ -405,15 +591,18 @@ function InspectionDetailModal({ insp, onClose }: { insp: any; onClose: () => vo
               </div>
             ))}
 
-            {photos.length > 0 && (
+            {photoItems.length > 0 && (
               <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">📷 Fotos de la inspección</p>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {photos.map((p, i) => (
-                    <a key={i} href={p} target="_blank" rel="noreferrer" className="block">
-                      <img src={p} alt={INSPECTION_PHOTO_LABELS[i] || "Foto"} className="w-full aspect-square object-cover rounded-lg border" />
-                      <span className="block text-[10px] text-center text-gray-400">{INSPECTION_PHOTO_LABELS[i] || `Foto ${i + 1}`}</span>
-                    </a>
+                <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">📷 Fotos de la inspección ({photoItems.length})</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {photoItems.map((p, i) => (
+                    <div key={i} className="rounded-lg border border-gray-200 dark:border-gray-700 p-1.5">
+                      <a href={p.url} target="_blank" rel="noreferrer" className="block">
+                        <img src={p.url} alt={p.label} className="w-full aspect-square object-cover rounded-md border" />
+                        <span className="block text-[10px] text-center text-gray-500 font-semibold mt-1">{p.label}</span>
+                      </a>
+                      {p.note && <p className="text-[10px] text-gray-600 dark:text-gray-300 mt-1 italic break-words">{p.note}</p>}
+                    </div>
                   ))}
                 </div>
               </div>

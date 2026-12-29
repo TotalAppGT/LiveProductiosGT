@@ -180,10 +180,12 @@ export function fleetPhotos(
   doc: any,
   photos: string[],
   labels: string[],
-  opts?: { perRow?: number; boxH?: number; caption?: string }
+  opts?: { perRow?: number; boxH?: number; caption?: string; notes?: (string | null | undefined)[] }
 ) {
-  const list = (photos || []).filter((p) => !!p);
-  if (!list.length) return;
+  const entries = (photos || [])
+    .map((url, idx) => ({ url, idx }))
+    .filter((e) => !!e.url);
+  if (!entries.length) return;
   const perRow = opts?.perRow || 3;
   const boxH = opts?.boxH || 108;
   const gap = 12;
@@ -192,34 +194,47 @@ export function fleetPhotos(
   const bottom = doc.page.height - doc.page.margins.bottom;
   const cellW = (totalW - gap * (perRow - 1)) / perRow;
   const labelH = 20;
-  const cellH = boxH + labelH;
+  const notes = opts?.notes || [];
 
-  let col = 0;
   let rowY = doc.y;
-  for (let i = 0; i < list.length; i++) {
-    if (col === 0 && rowY + cellH > bottom) {
+  for (let start = 0; start < entries.length; start += perRow) {
+    const row = entries.slice(start, start + perRow);
+    // Cada fila calcula su alto según la nota más larga de sus fotos.
+    let noteH = 0;
+    for (const p of row) {
+      const note = notes[p.idx] ? String(notes[p.idx]).trim() : "";
+      if (!note) continue;
+      doc.font("Helvetica-Oblique").fontSize(7);
+      noteH = Math.max(noteH, doc.heightOfString(note, { width: cellW - 12, lineGap: 1 }));
+    }
+    const rowH = boxH + labelH + (noteH > 0 ? noteH + 7 : 0);
+    if (rowY + rowH > bottom) {
       doc.addPage();
       rowY = doc.page.margins.top;
     }
-    const x = left + col * (cellW + gap);
-    const y = rowY;
-    doc.roundedRect(x, y, cellW, cellH, 6).fill("#ffffff").lineWidth(0.7).strokeColor(FLEET.border).stroke();
-    const buf = dataUrlToBuffer(list[i]);
-    const imgW = cellW - 8;
-    const imgH = boxH - 8;
-    if (buf) {
-      try { doc.image(buf, x + 4, y + 4, { fit: [imgW, imgH], align: "center", valign: "center" }); }
-      catch { doc.rect(x + 4, y + 4, imgW, imgH).lineWidth(0.5).strokeColor(FLEET.border).stroke(); }
-    } else {
-      doc.rect(x + 4, y + 4, imgW, imgH).lineWidth(0.5).strokeColor(FLEET.border).stroke();
-    }
-    doc.rect(x + 1, y + boxH, cellW - 2, labelH - 1).fill(FLEET.soft);
-    const labelSize = cellW < 112 ? 6.2 : cellW < 132 ? 6.8 : 7.6;
-    doc.font("Helvetica-Bold").fontSize(labelSize).fillColor(FLEET.primary).text(labels[i] || `Foto ${i + 1}`, x + 2, y + boxH + 6.5, { width: cellW - 4, align: "center", lineBreak: false });
-    col++;
-    if (col >= perRow) { col = 0; rowY += cellH + gap; }
+    row.forEach((p, col) => {
+      const x = left + col * (cellW + gap);
+      const y = rowY;
+      doc.roundedRect(x, y, cellW, rowH, 6).fill("#ffffff").lineWidth(0.7).strokeColor(FLEET.border).stroke();
+      const buf = dataUrlToBuffer(p.url);
+      const imgW = cellW - 8;
+      const imgH = boxH - 8;
+      if (buf) {
+        try { doc.image(buf, x + 4, y + 4, { fit: [imgW, imgH], align: "center", valign: "center" }); }
+        catch { doc.rect(x + 4, y + 4, imgW, imgH).lineWidth(0.5).strokeColor(FLEET.border).stroke(); }
+      } else {
+        doc.rect(x + 4, y + 4, imgW, imgH).lineWidth(0.5).strokeColor(FLEET.border).stroke();
+      }
+      doc.rect(x + 1, y + boxH, cellW - 2, labelH - 1).fill(FLEET.soft);
+      const labelSize = cellW < 112 ? 6.2 : cellW < 132 ? 6.8 : 7.6;
+      doc.font("Helvetica-Bold").fontSize(labelSize).fillColor(FLEET.primary).text(labels[p.idx] || `Foto ${p.idx + 1}`, x + 2, y + boxH + 6.5, { width: cellW - 4, align: "center", lineBreak: false });
+      const note = notes[p.idx] ? String(notes[p.idx]).trim() : "";
+      if (note) {
+        doc.font("Helvetica-Oblique").fontSize(7).fillColor(FLEET.slate).text(note, x + 6, y + boxH + labelH + 3, { width: cellW - 12, lineGap: 1 });
+      }
+    });
+    rowY += rowH + gap;
   }
-  if (col !== 0) rowY += cellH + gap;
   doc.y = rowY + 2;
   if (opts?.caption) {
     doc.font("Helvetica").fontSize(7).fillColor(FLEET.muted).text(opts.caption, left, doc.y, { width: totalW });

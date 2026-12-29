@@ -3,9 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { buildDetail, evaluateInspection } from "@/lib/inspection-360";
 import { generateInspection360Pdf } from "@/lib/inspection-360-pdf";
+import { analyzeInspectionWithAI, type InspectionPhotoDetail } from "@/lib/inspection-ai";
 import { appendInspectionToSheet, makeCode, reportPdfUrl } from "@/lib/vehicle-sheets";
 import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
-import { INSPECTION_PHOTO_COUNT } from "@/lib/vehicle-photo-labels";
+import { INSPECTION_PHOTO_COUNT, INSPECTION_PHOTO_LABELS } from "@/lib/vehicle-photo-labels";
 
 export const runtime = "nodejs";
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
       include: { inspector: { select: { name: true } }, vehicle: { select: { id: true, name: true, plate: true, fleet: true } } },
     });
-    const data = rows.map(({ photos, detail, signature, ...rest }) => ({
+    const data = rows.map(({ photos, photoDetails, detail, signature, ...rest }) => ({
       ...rest,
       photoCount: photos?.length || 0,
       hasSignature: !!signature,
@@ -43,7 +44,23 @@ export async function POST(request: NextRequest) {
     const responsibleName = String(body.responsibleName || "").trim().slice(0, 120);
     const km = Number(body.km);
     const fuel = String(body.fuel || "").trim().slice(0, 30) || null;
-    const photos: string[] = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean) : [];
+    const photosInput: string[] = Array.isArray(body.photos) ? body.photos.map(String).filter(Boolean) : [];
+    let photoDetails: InspectionPhotoDetail[] = Array.isArray(body.photoDetails)
+      ? body.photoDetails.map((p: any, idx: number) => ({
+          url: String(p?.url || ""),
+          label: String(
+            p?.label || (idx < INSPECTION_PHOTO_LABELS.length ? INSPECTION_PHOTO_LABELS[idx] : `Adicional ${idx + 1 - INSPECTION_PHOTO_LABELS.length}`)
+          ).slice(0, 120),
+          note: String(p?.note || "").trim().slice(0, 600) || undefined,
+        })).filter((p: InspectionPhotoDetail) => p.url.startsWith("data:image"))
+      : [];
+    if (photoDetails.length === 0) {
+      photoDetails = photosInput.map((url, idx) => ({
+        url,
+        label: idx < INSPECTION_PHOTO_LABELS.length ? INSPECTION_PHOTO_LABELS[idx] : `Adicional ${idx + 1 - INSPECTION_PHOTO_LABELS.length}`,
+      }));
+    }
+    const photos = photoDetails.map((p) => p.url);
     const signature = String(body.signature || "").trim() || null;
     const observaciones = String(body.observaciones || "").trim().slice(0, 1500) || null;
     const lat = body.lat !== undefined && body.lat !== null && body.lat !== "" ? Number(body.lat) : null;
@@ -85,6 +102,24 @@ export async function POST(request: NextRequest) {
 
     const evaluation = evaluateInspection(detail);
     const code = makeCode("IN");
+    const inspector = await prisma.user.findUnique({ where: { id: auth.payload.userId }, select: { name: true } });
+    let aiAnalysis: Awaited<ReturnType<typeof analyzeInspectionWithAI>> = null;
+    try {
+      aiAnalysis = await analyzeInspectionWithAI({
+        vehicleName: vehicle.name,
+        plate: vehicle.plate,
+        km: Math.floor(km),
+        fuel,
+        responsibleName,
+        inspectorName: inspector?.name || "",
+        observaciones,
+        detail,
+        photoDetails,
+      });
+    } catch (e) {
+      console.error("Análisis IA inspección 360:", e);
+    }
+
     let insp: any = await prisma.vehicleInspection.create({
       data: {
         code,
@@ -100,7 +135,9 @@ export async function POST(request: NextRequest) {
         criticos: evaluation.criticos || null,
         observaciones,
         photos,
+        photoDetails: photoDetails as any,
         detail: detail as any,
+        aiAnalysis: aiAnalysis ? (aiAnalysis as any) : undefined,
         signature,
         lat: lat !== null && Number.isFinite(lat) ? lat : null,
         lng: lng !== null && Number.isFinite(lng) ? lng : null,
@@ -134,17 +171,17 @@ export async function POST(request: NextRequest) {
         action: "INSPECCION_360",
         resource: "VEHICLE",
         resourceId: vehicle.id,
-        details: `Inspección 360 ${insp.plate} (${insp.code}) · ${insp.score}% · Semáforo ${insp.semaforo}${insp.criticos ? ` · Críticos: ${insp.criticos}` : ""}`,
+        details: `Inspección 360 ${insp.plate} (${insp.code}) · ${insp.score}% · Semáforo ${insp.semaforo}${insp.criticos ? ` · Críticos: ${insp.criticos}` : ""}${aiAnalysis ? ` · IA: ${aiAnalysis.utilidad} / riesgo ${aiAnalysis.riesgo}` : ""}`,
       },
     }).catch(() => {});
 
     appendInspectionToSheet(insp, reportPdfUrl(insp.pdfReportId), insp.inspector?.email || "").catch(() => {});
 
-    const { photos: _p, detail: _d, signature: _s, ...rest } = insp;
+    const { photos: _p, photoDetails: _pd, detail: _d, signature: _s, ...rest } = insp;
     return NextResponse.json({
       success: true,
       data: { ...rest, photoCount: photos.length, hasSignature: !!signature },
-      message: `Inspección 360 registrada (${code}) · ${insp.score}% · ${insp.semaforo}`,
+      message: `Inspección 360 registrada (${code}) · ${insp.score}% · ${insp.semaforo}${aiAnalysis ? ` · IA: ${aiAnalysis.utilidad}` : ""}`,
     }, { status: 201 });
   } catch (error) {
     console.error("vehicle-inspections POST:", error);
