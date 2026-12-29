@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
     if (userId) {
       await prisma.user.update({ where: { id: userId }, data: { isPilot: true } }).catch(() => {});
     }
-    syncDriverToSheet(driver).catch(() => {});
+    await syncDriverToSheet(driver);
     return NextResponse.json({ success: true, data: driver, message: "Responsable registrado" }, { status: 201 });
   } catch (error) {
     console.error("vehicle-drivers POST:", error);

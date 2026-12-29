@@ -29,7 +29,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (before?.userId && body.active !== undefined) {
       await prisma.user.update({ where: { id: before.userId }, data: { isPilot: !!body.active } }).catch(() => {});
     }
-    syncDriverToSheet(driver).catch(() => {});
+    await syncDriverToSheet(driver);
     return NextResponse.json({ success: true, data: driver, message: "Responsable actualizado" });
   } catch (error) {
     console.error("vehicle-drivers PUT:", error);
@@ -54,7 +54,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     if (driver.userId) {
       await prisma.user.update({ where: { id: driver.userId }, data: { isPilot: false } }).catch(() => {});
     }
-    updateDriverActiveInSheet(driver.name, false).catch(() => {});
+    await updateDriverActiveInSheet(driver.name, false);
     return NextResponse.json({ success: true, message: `${driver.name} fue eliminado de la lista de pilotos y se le quitó el acceso de piloto (su usuario del sistema no se modificó).` });
   } catch (error) {
     console.error("vehicle-drivers DELETE:", error);

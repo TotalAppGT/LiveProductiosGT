@@ -38,7 +38,7 @@ export async function ensurePilotDriverForUser(
         position: existingByUser.position || opts?.position || "Piloto",
       },
     });
-    syncDriverToSheet(updated).catch(() => {});
+    await syncDriverToSheet(updated);
     return updated;
   }
 
@@ -57,7 +57,7 @@ export async function ensurePilotDriverForUser(
         phone: phoneDigits(candidate.phone) || phone || candidate.phone,
       },
     });
-    syncDriverToSheet(updated).catch(() => {});
+    await syncDriverToSheet(updated);
     return updated;
   }
 
@@ -70,7 +70,7 @@ export async function ensurePilotDriverForUser(
       active: true,
     },
   });
-  syncDriverToSheet(created).catch(() => {});
+  await syncDriverToSheet(created);
   return created;
 }
 
@@ -80,6 +80,6 @@ export async function removePilotDriverForUser(user: { id: string; name?: string
   const linked = await prisma.vehicleDriver.findUnique({ where: { userId: user.id } });
   if (!linked) return null;
   await prisma.vehicleDriver.delete({ where: { id: linked.id } });
-  updateDriverActiveInSheet(linked.name || user.name || "", false).catch(() => {});
+  await updateDriverActiveInSheet(linked.name || user.name || "", false);
   return linked;
 }
