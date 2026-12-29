@@ -60,8 +60,11 @@ export async function POST(request: NextRequest) {
         active: body.active !== false,
         notes: String(body.notes || "").trim().slice(0, 500) || null,
       },
-      include: { user: { select: { id: true, name: true, email: true, role: true, position: true } } },
+      include: { user: { select: { id: true, name: true, email: true, role: true, position: true, isPilot: true } } },
     });
+    if (userId) {
+      await prisma.user.update({ where: { id: userId }, data: { isPilot: true } }).catch(() => {});
+    }
     syncDriverToSheet(driver).catch(() => {});
     return NextResponse.json({ success: true, data: driver, message: "Responsable registrado" }, { status: 201 });
   } catch (error) {

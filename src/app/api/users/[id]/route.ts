@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateRequest, hasMinRole } from "@/lib/auth";
 import { normalizeGTPhone } from "@/lib/phone";
+import { ensurePilotDriverForUser, removePilotDriverForUser } from "@/lib/pilot-sync";
 
 export async function GET(
   request: NextRequest,
@@ -26,6 +27,9 @@ export async function GET(
         email: true,
         phone: true,
         role: true,
+        isPilot: true,
+        position: true,
+        modules: true,
         firebaseUid: true,
         whatsappNumber: true,
         avatar: true,
@@ -102,13 +106,28 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name, email, phone, role, whatsappNumber, avatar, active, tenantId, firebaseUid, position, modules } = body;
+    const { name, email, phone, role, whatsappNumber, avatar, active, tenantId, firebaseUid, position, modules, isPilot } = body;
+    const isAdmin = hasMinRole(auth.payload, "ADMIN");
 
-    if (role !== undefined && !hasMinRole(auth.payload, "ADMIN")) {
+    if ((role !== undefined || isPilot !== undefined || modules !== undefined) && !isAdmin) {
       return NextResponse.json(
-        { success: false, error: "Solo administradores pueden cambiar roles" },
+        { success: false, error: "Solo administradores pueden cambiar roles, módulos o acceso de piloto" },
         { status: 403 }
       );
+    }
+
+    const nextIsPilot = isPilot !== undefined ? !!isPilot : existingUser.isPilot;
+    let nextModules: string | undefined = modules !== undefined
+      ? (Array.isArray(modules) ? modules.join(",") : String(modules || ""))
+      : undefined;
+    if (isPilot === true && existingUser.isPilot !== true) {
+      const base = nextModules !== undefined ? nextModules : (existingUser.modules || "");
+      if (base.trim() !== "") {
+        const set = new Set(base.split(",").map((m) => m.trim()).filter(Boolean));
+        set.add("dashboard");
+        set.add("tareas");
+        nextModules = Array.from(set).join(",");
+      }
     }
 
     if (email && email !== existingUser.email) {
@@ -128,13 +147,14 @@ export async function PUT(
         email: email !== undefined ? email : undefined,
         phone: phone !== undefined ? (phone ? normalizeGTPhone(phone) : null) : undefined,
         role: role !== undefined ? role : undefined,
+        isPilot: isPilot !== undefined ? !!isPilot : undefined,
         whatsappNumber: whatsappNumber !== undefined ? (whatsappNumber ? normalizeGTPhone(whatsappNumber) : null) : undefined,
         avatar: avatar !== undefined ? avatar : undefined,
         active: active !== undefined ? active : undefined,
         tenantId: tenantId !== undefined ? tenantId : undefined,
         firebaseUid: firebaseUid !== undefined ? firebaseUid : undefined,
         position: position !== undefined ? position : undefined,
-        modules: modules !== undefined ? (Array.isArray(modules) ? modules.join(",") : modules) : undefined,
+        modules: nextModules !== undefined ? nextModules : undefined,
       },
       select: {
         id: true,
@@ -142,6 +162,9 @@ export async function PUT(
         email: true,
         phone: true,
         role: true,
+        isPilot: true,
+        position: true,
+        modules: true,
         firebaseUid: true,
         whatsappNumber: true,
         avatar: true,
@@ -151,6 +174,20 @@ export async function PUT(
         updatedAt: true,
       },
     });
+
+    // Mantener sincronizado el registro de piloto (VehicleDriver) con el acceso de piloto.
+    try {
+      if (nextIsPilot && user.active) {
+        await ensurePilotDriverForUser(
+          { id: user.id, name: user.name, phone: user.phone, whatsappNumber: user.whatsappNumber },
+          { position: "Piloto" }
+        );
+      } else if (isPilot === false || existingUser.isPilot) {
+        await removePilotDriverForUser({ id: user.id, name: user.name });
+      }
+    } catch (e) {
+      console.error("Error sincronizando piloto con usuario:", e);
+    }
 
     await prisma.activity.create({
       data: {

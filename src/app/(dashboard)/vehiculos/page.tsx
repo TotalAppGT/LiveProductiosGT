@@ -142,6 +142,20 @@ export default function VehiculosPage() {
   const canManage = user?.role === "DUENO" || user?.role === "ADMIN" || user?.role === "JEFE";
   const canDelete = user?.role === "DUENO" || user?.role === "ADMIN";
 
+  if (user && !canManage) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <Card className="p-6 text-center">
+          <Truck className="h-10 w-10 mx-auto text-gray-400 mb-3" />
+          <h1 className="text-lg font-bold text-gray-900 dark:text-white">Gestión de vehículos restringida</h1>
+          <p className="text-sm text-gray-500 mt-2">
+            Solo Dueño, Admin o Jefe pueden agregar, editar o quitar vehículos del sistema. Los pilotos tienen acceso a Bitácora de uso, Inspección 360 y Luxury VIP desde el menú Vehículos.
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
   async function confirmDeleteVehicle() {
     if (!deletingVehicle) return;
     setDeleteBusy(true);

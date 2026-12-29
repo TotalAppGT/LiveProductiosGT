@@ -378,6 +378,12 @@ export default function PersonalPage() {
                                 {u.name}
                               </p>
                               <p className="text-xs text-gray-500">{u.email}</p>
+                              {(u.isPilot || u.position) && (
+                                <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                  {u.isPilot && <Badge size="sm" color="blue">Piloto</Badge>}
+                                  {u.position && <span className="text-[11px] text-gray-400">{u.position}</span>}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -489,6 +495,7 @@ export default function PersonalPage() {
                           <Badge size="sm" color={roleColor(u.role)}>
                             {roleLabel(u.role)}
                           </Badge>
+                          {u.isPilot && <Badge size="sm" color="blue">Piloto</Badge>}
                           {stats && (
                             <span className="text-xs text-green-600 dark:text-green-400 font-medium">
                               {stats.complianceRate}%
@@ -644,8 +651,6 @@ const MODULE_OPTIONS = [
   { value: "inventario", label: "Inventario" },
   { value: "personal", label: "Personal" },
   { value: "cobros", label: "Cobros" },
-  { value: "vehiculos", label: "Vehículos" },
-  { value: "bitacora-vehiculos", label: "Uso Vehículos" },
   { value: "pedidos", label: "Pedidos" },
   { value: "taller", label: "Taller" },
   { value: "notificaciones", label: "Notificaciones" },
@@ -670,8 +675,17 @@ function AddWorkerModal({
   const [phone, setPhone] = useState("");
   const [position, setPosition] = useState("");
   const [role, setRole] = useState("EMPLEADO");
+  const [isPilot, setIsPilot] = useState(false);
   const [selectedModules, setSelectedModules] = useState<string[]>(["dashboard", "tareas"]);
   const [saving, setSaving] = useState(false);
+
+  function togglePilot(checked: boolean) {
+    setIsPilot(checked);
+    if (checked) {
+      setSelectedModules((prev) => Array.from(new Set([...prev, "dashboard", "tareas"])));
+      if (!position.trim()) setPosition("Piloto");
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -694,6 +708,7 @@ function AddWorkerModal({
           position: position.trim(),
           modules: selectedModules,
           role,
+          isPilot,
         }),
       });
       const json = await res.json();
@@ -732,6 +747,15 @@ function AddWorkerModal({
             <option value="EMPLEADO">Empleado</option>
           </select>
         </div>
+        <label className="flex items-start gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-3 text-sm cursor-pointer">
+          <input type="checkbox" checked={isPilot} onChange={(e) => togglePilot(e.target.checked)} className="mt-0.5 h-4 w-4" />
+          <span>
+            <strong className="text-gray-900 dark:text-white">Piloto / conductor</strong>
+            <span className="block text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+              Habilita Bitácora de uso, Inspección 360 y Luxury VIP, además de sus tareas. No permite agregar, editar ni quitar vehículos.
+            </span>
+          </span>
+        </label>
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Módulos de acceso</label>
           <div className="grid grid-cols-2 gap-1.5">
@@ -746,6 +770,9 @@ function AddWorkerModal({
               </label>
             ))}
           </div>
+          <p className="text-[11px] text-gray-400 mt-1.5">
+            La gestión de Vehículos (agregar, editar o quitar) es solo para Dueño, Admin o Jefe. Los pilotos usan la casilla superior.
+          </p>
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="ghost" onClick={onClose} type="button">Cancelar</Button>
@@ -776,6 +803,7 @@ function EditUserModal({
   const [email, setEmail] = useState(user.email);
   const [phone, setPhone] = useState(user.phone || user.whatsappNumber || "");
   const [role, setRole] = useState(user.role);
+  const [isPilot, setIsPilot] = useState(!!user.isPilot);
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -795,6 +823,7 @@ function EditUserModal({
           phone: normalizedPhone,
           whatsappNumber: normalizedPhone,
           role,
+          isPilot,
         }),
       });
       const json = await res.json();
@@ -831,6 +860,15 @@ function EditUserModal({
             <option value="EMPLEADO">Empleado</option>
           </select>
         </div>
+        <label className="flex items-start gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-3 text-sm cursor-pointer">
+          <input type="checkbox" checked={isPilot} onChange={(e) => setIsPilot(e.target.checked)} className="mt-0.5 h-4 w-4" />
+          <span>
+            <strong className="text-gray-900 dark:text-white">Piloto / conductor</strong>
+            <span className="block text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+              Da acceso a Bitácora de uso, Inspección 360 y Luxury VIP, además de sus tareas. No permite agregar, editar ni quitar vehículos.
+            </span>
+          </span>
+        </label>
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="ghost" onClick={onClose} type="button">Cancelar</Button>
           <Button variant="primary" type="submit" isLoading={saving}>Guardar Cambios</Button>

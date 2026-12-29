@@ -66,6 +66,11 @@ interface NavGroup {
   collapsedByDefault?: boolean;
 }
 
+// Módulos de flota: Dueño/Admin/Jefe ven todo; los pilotos solo Bitácora, Inspección 360 y Luxury VIP.
+const FLEET_MANAGER_ROLES: UserRole[] = ["DUENO", "ADMIN", "JEFE"];
+const PILOT_HREFS = new Set(["/bitacora-vehiculos", "/inspeccion-360", "/luxury-vip"]);
+const FLEET_HREFS = new Set(["/flota", "/vehiculos", "/vehiculos/pilotos", ...PILOT_HREFS]);
+
 const navGroups: NavGroup[] = [
   {
     label: "Inicio",
@@ -163,12 +168,26 @@ function Sidebar() {
     if (item.requiresInventory) return canManageInventory(user || {});
     // Los módulos en integración se muestran a todos; la página controla el acceso.
     if (item.beta) return true;
+
+    if (user) {
+      const isFleetManager = FLEET_MANAGER_ROLES.includes(user.role);
+      if (FLEET_HREFS.has(item.href)) {
+        if (isFleetManager) return true;
+        // Los pilotos solo ven Bitácora de uso, Inspección 360 y Luxury VIP.
+        return PILOT_HREFS.has(item.href) && !!user.isPilot;
+      }
+    }
+
     // Filtro por módulos de acceso (solo si el usuario tiene módulos definidos)
     const userModules = (user as any)?.modules;
     if (userModules && userModules.trim() !== "") {
       const moduleKey = item.href.replace("/", "");
       const allowed = userModules.split(",").map((m: string) => m.trim());
       if (!allowed.includes(moduleKey)) return false;
+    } else if (user && user.role === "EMPLEADO") {
+      // Empleados sin módulos definidos: acceso base a Dashboard y Tareas.
+      const moduleKey = item.href.replace("/", "");
+      if (!["dashboard", "tareas"].includes(moduleKey)) return false;
     }
     return true;
   };

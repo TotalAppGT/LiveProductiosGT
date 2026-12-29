@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { authenticateRequest } from "@/lib/auth";
+import { authenticateRequest, hasMinRole } from "@/lib/auth";
 
 export async function GET(
   request: NextRequest,
@@ -10,6 +10,9 @@ export async function GET(
     const auth = authenticateRequest(request);
     if ("error" in auth) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    }
+    if (!hasMinRole(auth.payload, "JEFE")) {
+      return NextResponse.json({ success: false, error: "Solo Dueño, Admin o Jefe pueden ver el mantenimiento de vehículos" }, { status: 403 });
     }
 
     const { id } = await params;
@@ -34,6 +37,9 @@ export async function POST(
     const auth = authenticateRequest(request);
     if ("error" in auth) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    }
+    if (!hasMinRole(auth.payload, "JEFE")) {
+      return NextResponse.json({ success: false, error: "Solo Dueño, Admin o Jefe pueden registrar mantenimiento de vehículos" }, { status: 403 });
     }
 
     const { id } = await params;
@@ -76,6 +82,9 @@ export async function DELETE(
     const auth = authenticateRequest(request);
     if ("error" in auth) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    }
+    if (!hasMinRole(auth.payload, "JEFE")) {
+      return NextResponse.json({ success: false, error: "Solo Dueño, Admin o Jefe pueden eliminar mantenimiento de vehículos" }, { status: 403 });
     }
 
     const { id } = await params;

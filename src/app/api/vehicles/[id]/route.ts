@@ -60,6 +60,13 @@ export async function PUT(
       );
     }
 
+    if (!hasMinRole(auth.payload, "JEFE")) {
+      return NextResponse.json(
+        { success: false, error: "Solo Dueño, Admin o Jefe pueden editar vehículos" },
+        { status: 403 }
+      );
+    }
+
     const { id } = await params;
 
     const existingVehicle = await prisma.vehicle.findUnique({ where: { id } });

@@ -101,6 +101,7 @@ export interface User {
   name: string;
   phone?: string | null;
   role: UserRole;
+  isPilot?: boolean;
   firebaseUid?: string | null;
   avatar?: string | null;
   whatsappNumber?: string | null;

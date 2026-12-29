@@ -29,6 +29,7 @@ export async function POST(request: NextRequest) {
       active: true,
       position: true,
       modules: true,
+      isPilot: true,
       tenantId: true,
       createdAt: true,
     };

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
+import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
 
 export async function GET(
   request: NextRequest,
@@ -9,6 +10,8 @@ export async function GET(
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
 
     const { id } = await params;
     const log = await prisma.vehicleLog.findUnique({

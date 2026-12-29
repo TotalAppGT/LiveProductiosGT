@@ -4,6 +4,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { buildDetail, evaluateInspection } from "@/lib/inspection-360";
 import { generateInspection360Pdf } from "@/lib/inspection-360-pdf";
 import { appendInspectionToSheet, makeCode, reportPdfUrl } from "@/lib/vehicle-sheets";
+import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,8 @@ export async function GET(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
     const rows = await prisma.vehicleInspection.findMany({
       orderBy: { createdAt: "desc" },
       include: { inspector: { select: { name: true } }, vehicle: { select: { id: true, name: true, plate: true, fleet: true } } },
@@ -31,6 +34,8 @@ export async function POST(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
 
     const body = await request.json().catch(() => ({}));
     const vehicleId = String(body.vehicleId || "").trim() || null;

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { generateLuxuryTripPdf } from "@/lib/luxury-trip-pdf";
 import { syncLuxuryTripCloseToSheet } from "@/lib/vehicle-sheets";
+import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
     const { id } = await params;
     const trip = await prisma.luxuryTrip.findUnique({ where: { id }, include: { stops: { orderBy: { num: "asc" } }, createdBy: { select: { name: true } } } });
     if (!trip) return NextResponse.json({ success: false, error: "Viaje no encontrado" }, { status: 404 });
@@ -22,6 +25,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
     const { id } = await params;
     const current = await prisma.luxuryTrip.findUnique({ where: { id }, include: { stops: { orderBy: { num: "asc" } } } });
     if (!current) return NextResponse.json({ success: false, error: "Viaje no encontrado" }, { status: 404 });

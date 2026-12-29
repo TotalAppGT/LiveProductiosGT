@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
 
     const users = await prisma.user.findMany({
       where: { active: true },
-      select: { id: true, name: true, role: true, email: true, whatsappNumber: true, position: true, active: true },
+      select: { id: true, name: true, role: true, email: true, whatsappNumber: true, position: true, isPilot: true, active: true },
       orderBy: { name: "asc" },
     });
 

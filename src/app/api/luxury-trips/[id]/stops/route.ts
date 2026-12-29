@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { appendLuxuryStopToSheet } from "@/lib/vehicle-sheets";
+import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
 
 export const runtime = "nodejs";
 
@@ -9,6 +10,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
     const { id } = await params;
     const trip = await prisma.luxuryTrip.findUnique({ where: { id }, include: { stops: { select: { num: true } } } });
     if (!trip) return NextResponse.json({ success: false, error: "Viaje no encontrado" }, { status: 404 });

@@ -164,6 +164,7 @@ model User {
   name           String
   phone          String?
   role           Role     @default(EMPLEADO)
+  isPilot        Boolean  @default(false) // acceso a Bitácora de uso, Inspección 360 y Luxury VIP
   firebaseUid    String?  @unique
   avatar         String?
   whatsappNumber String?

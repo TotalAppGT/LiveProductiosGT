@@ -62,6 +62,20 @@ export default function PilotosPage() {
 
   const selectedEmployee = availableEmployees.find((u: any) => u.id === selectedUserId) || null;
 
+  if (user && !canEdit) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <Card className="p-6 text-center">
+          <Users className="h-10 w-10 mx-auto text-gray-400 mb-3" />
+          <h1 className="text-lg font-bold text-gray-900 dark:text-white">Pilotos / Responsables restringido</h1>
+          <p className="text-sm text-gray-500 mt-2">
+            Solo Dueño, Admin o Jefe pueden gestionar la lista de pilotos. Si necesitás acceso de piloto, un administrador debe marcarte como Piloto en Personal.
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
   function openPick() {
     setSelectedUserId(""); setPickPosition("Chofer"); setPickPhone(""); setShowPick(true);
   }

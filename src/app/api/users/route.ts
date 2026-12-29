@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest, hasMinRole } from "@/lib/auth";
 import type { Role } from "@prisma/client";
 import { normalizeGTPhone } from "@/lib/phone";
+import { ensurePilotDriverForUser } from "@/lib/pilot-sync";
 
 export async function GET(request: NextRequest) {
   try {
@@ -54,6 +55,9 @@ export async function GET(request: NextRequest) {
           email: true,
           phone: true,
           role: true,
+          isPilot: true,
+          position: true,
+          modules: true,
           firebaseUid: true,
           whatsappNumber: true,
           avatar: true,
@@ -104,7 +108,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { name, email, password, phone, role, whatsappNumber, tenantId, position, modules } = body;
+    const { name, email, password, phone, role, whatsappNumber, tenantId, position, modules, isPilot } = body;
 
     if (!name || !password) {
       return NextResponse.json(
@@ -161,6 +165,15 @@ export async function POST(request: NextRequest) {
       console.warn("Firebase user creation skipped:", e?.message);
     }
 
+    const pilot = !!isPilot;
+    let modulesValue = Array.isArray(modules) ? modules.join(",") : (modules || "");
+    if (pilot && modulesValue.trim() !== "") {
+      const set = new Set(modulesValue.split(",").map((m: string) => m.trim()).filter(Boolean));
+      set.add("dashboard");
+      set.add("tareas");
+      modulesValue = Array.from(set).join(",");
+    }
+
     const user = await prisma.user.create({
       data: {
         name,
@@ -168,10 +181,11 @@ export async function POST(request: NextRequest) {
         password: hashedPassword,
         phone: normalizedPhone,
         role: role || "EMPLEADO",
+        isPilot: pilot,
         whatsappNumber: normalizedWhatsapp,
         tenantId: tenantId || null,
         position: position || "",
-        modules: Array.isArray(modules) ? modules.join(",") : (modules || ""),
+        modules: modulesValue,
         firebaseUid,
       },
       select: {
@@ -180,6 +194,9 @@ export async function POST(request: NextRequest) {
         email: true,
         phone: true,
         role: true,
+        isPilot: true,
+        position: true,
+        modules: true,
         firebaseUid: true,
         whatsappNumber: true,
         active: true,
@@ -187,6 +204,19 @@ export async function POST(request: NextRequest) {
         createdAt: true,
       },
     });
+
+    if (pilot) {
+      try {
+        await ensurePilotDriverForUser({
+          id: user.id,
+          name: user.name,
+          phone: user.phone,
+          whatsappNumber: user.whatsappNumber,
+        });
+      } catch (e) {
+        console.error("No se pudo crear el registro de piloto:", e);
+      }
+    }
 
     await prisma.activity.create({
       data: {

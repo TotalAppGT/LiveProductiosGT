@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateRequest } from "@/lib/auth";
 import { generateVehicleLogPdf } from "@/lib/vehicle-log-pdf";
 import { appendVehicleLogStartToSheet, makeCode } from "@/lib/vehicle-sheets";
+import { denyIfNoVehicleModule } from "@/lib/vehicle-access";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,8 @@ export async function GET(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
 
     const logs = await prisma.vehicleLog.findMany({
       orderBy: { createdAt: "desc" },
@@ -42,6 +45,8 @@ export async function POST(request: NextRequest) {
   try {
     const auth = authenticateRequest(request);
     if ("error" in auth) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    const denied = await denyIfNoVehicleModule(auth.payload);
+    if (denied) return denied;
 
     const body = await request.json().catch(() => ({}));
     const vehicleId = String(body.vehicleId || "").trim() || null;
