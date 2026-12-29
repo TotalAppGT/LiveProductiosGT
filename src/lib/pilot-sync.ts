@@ -26,7 +26,7 @@ export async function ensurePilotDriverForUser(
   user: PilotUser,
   opts?: { position?: string }
 ) {
-  const phone = user.whatsappNumber || user.phone || null;
+  const phone = phoneDigits(user.whatsappNumber || user.phone) || null;
   const existingByUser = await prisma.vehicleDriver.findUnique({ where: { userId: user.id } });
   if (existingByUser) {
     const updated = await prisma.vehicleDriver.update({
@@ -34,7 +34,7 @@ export async function ensurePilotDriverForUser(
       data: {
         active: true,
         name: user.name || existingByUser.name,
-        phone: existingByUser.phone || phone,
+        phone: phoneDigits(existingByUser.phone) || phone || existingByUser.phone,
         position: existingByUser.position || opts?.position || "Piloto",
       },
     });
@@ -44,7 +44,7 @@ export async function ensurePilotDriverForUser(
 
   // Si existe un piloto manual sin usuario vinculado, enlazarlo por nombre o teléfono.
   const unlinked = await prisma.vehicleDriver.findMany({ where: { userId: null } });
-  const digits = phoneDigits(phone);
+  const digits = phone || "";
   let candidate = unlinked.find((d) => norm(d.name) === norm(user.name));
   if (!candidate && digits) candidate = unlinked.find((d) => phoneDigits(d.phone) === digits);
   if (candidate) {
@@ -54,7 +54,7 @@ export async function ensurePilotDriverForUser(
         userId: user.id,
         active: true,
         name: user.name || candidate.name,
-        phone: candidate.phone || phone,
+        phone: phoneDigits(candidate.phone) || phone || candidate.phone,
       },
     });
     syncDriverToSheet(updated).catch(() => {});
